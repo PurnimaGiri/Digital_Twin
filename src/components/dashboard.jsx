@@ -26,12 +26,14 @@ import { supabase } from '../lib/supabase';
 export default function EnergyMindDashboard({
   userName = 'User',
   userRole = 'staff',
+  userPost = '',
   userEmail = '',
   onSignOut,
   activeNav = 'Dashboard',
   setActiveNav,
   selectedBuilding = 'All',
   setSelectedBuilding,
+  assignedBuilding = 'All',
 }) {
   const [timeRange, setTimeRange] = useState('Last 24 hours');
   const timeRangeRef = useRef('Last 24 hours');
@@ -54,18 +56,12 @@ export default function EnergyMindDashboard({
   const [alerts, setAlerts] = useState([]);
   const [recommendations, setRecommendations] = useState([]);
   const [activeAlertCount, setActiveAlertCount] = useState(0);
-
-  // References for request locking & fallback timers
   const isFetchingRef = useRef(false);
   const debounceTimerRef = useRef(null);
   const fallbackPollTimerRef = useRef(null);
-
-  // Synchronize timeRangeRef with timeRange state
   useEffect(() => {
     timeRangeRef.current = timeRange;
   }, [timeRange]);
-
-  // Clock updating standard time format
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
@@ -83,8 +79,6 @@ export default function EnergyMindDashboard({
     const timer = setInterval(updateClock, 1000);
     return () => clearInterval(timer);
   }, []);
-
-  // Fetch alert counts via RPC / direct query
   useEffect(() => {
     let mounted = true;
 
@@ -126,8 +120,6 @@ export default function EnergyMindDashboard({
       supabase.removeChannel(channel);
     };
   }, []);
-
-  // Core metrics loading function
   const loadMetrics = useCallback(async (period = timeRangeRef.current) => {
     if (isFetchingRef.current) return;
     isFetchingRef.current = true;
@@ -174,8 +166,6 @@ export default function EnergyMindDashboard({
       isFetchingRef.current = false;
     }
   }, []);
-
-  // Operational lists loading
   const loadOperationalLists = useCallback(async () => {
     try {
       const [latestAlerts, latestRecommendations] = await Promise.all([
@@ -189,19 +179,12 @@ export default function EnergyMindDashboard({
       console.error('Operational data error:', error);
     }
   }, []);
-
-  // Unified Refresh Function
   const triggerRefresh = useCallback(() => {
     loadMetrics(timeRangeRef.current);
     loadOperationalLists();
   }, [loadMetrics, loadOperationalLists]);
-
-  // Setup Realtime Subscription and Polling Fallback
   useEffect(() => {
-    // Initial fetch
     triggerRefresh();
-
-    // Helper to restart 30-second polling timer
     const resetFallbackPolling = () => {
       if (fallbackPollTimerRef.current) {
         clearInterval(fallbackPollTimerRef.current);
@@ -212,8 +195,6 @@ export default function EnergyMindDashboard({
     };
 
     resetFallbackPolling();
-
-    // Setup Supabase Realtime channel for INSERT events on telemetry_readings
     const channel = supabase
       .channel('public:telemetry_readings_realtime')
       .on(
@@ -224,15 +205,12 @@ export default function EnergyMindDashboard({
           table: 'telemetry_readings',
         },
         () => {
-          // Clear any existing debounce timer to avoid overlapping requests
           if (debounceTimerRef.current) {
             clearTimeout(debounceTimerRef.current);
           }
-
-          // Debounce execution by 1000ms
           debounceTimerRef.current = setTimeout(() => {
             triggerRefresh();
-            resetFallbackPolling(); // Reset 30s timer on live data receipt
+            resetFallbackPolling();
           }, 1000);
         }
       )
@@ -454,6 +432,19 @@ export default function EnergyMindDashboard({
           (building) => building.code === selectedBuilding
         );
 
+  const visibleAlerts =
+    selectedBuilding === 'All'
+      ? alerts
+      : alerts.filter(
+          (a) => a.rooms?.floors?.buildings?.code === selectedBuilding
+        );
+
+  const visibleRecommendations =
+    selectedBuilding === 'All'
+      ? recommendations
+      : recommendations.filter(
+          (r) => r.rooms?.floors?.buildings?.code === selectedBuilding
+        );
   return (
     <div className="flex flex-col h-full w-full overflow-hidden bg-slate-50 text-slate-900 font-sans">
       <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between shrink-0">
@@ -467,12 +458,13 @@ export default function EnergyMindDashboard({
           <div className="relative">
             <select
               value={selectedBuilding}
+              disabled={assignedBuilding !== 'All'}
               onChange={(event) => {
                 if (typeof setSelectedBuilding === 'function') {
                   setSelectedBuilding(event.target.value);
                 }
               }}
-              className="appearance-none bg-slate-50 border border-slate-300 rounded-lg pl-3 pr-8 py-1.5 text-xs sm:text-sm font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+              className="appearance-none bg-slate-50 border border-slate-300 rounded-lg pl-3 pr-8 py-1.5 text-xs sm:text-sm font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
             >
               <option value="All">All buildings</option>
               <option value="SVH">SVH</option>

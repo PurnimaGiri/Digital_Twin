@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, Suspense, useMemo, useCallback, useRef } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Html } from '@react-three/drei';
 import {
@@ -59,10 +59,16 @@ function getBuildingStats(rooms = []) {
     (sum, room) => sum + Number(room.capacity || 0),
     0
   );
+  const hasCriticalAlert = validRooms.some(
+    (room) => Number(room.latestReading.co2_level || room.latestReading.co2 || 0) > 1200
+  );
+
   return {
     occupancy,
     power,
+    capacity,
     occupancyPct: capacity ? Math.round((occupancy / capacity) * 100) : 0,
+    hasCriticalAlert,
   };
 }
 
@@ -127,7 +133,7 @@ function DetailedBuilding({
   );
 }
 
-function FloatingTag({ position, name, stats, isSelected, onClick, isAlert = false }) {
+function FloatingTag({ position, name, stats, isSelected, onClick, isAlert = false, disabled = false }) {
   return (
     <Html
       position={position}
@@ -140,10 +146,13 @@ function FloatingTag({ position, name, stats, isSelected, onClick, isAlert = fal
       <button
         onClick={(event) => {
           event.stopPropagation();
-          onClick();
+          if (!disabled) onClick();
         }}
         type="button"
-        className={`px-3.5 py-2 rounded-2xl text-xs font-semibold shadow-2xl transition-all border whitespace-nowrap cursor-pointer select-none flex items-center gap-2.5 ${
+        disabled={disabled}
+        className={`px-3.5 py-2 rounded-2xl text-xs font-semibold shadow-2xl transition-all border whitespace-nowrap select-none flex items-center gap-2.5 ${
+          disabled ? 'cursor-default' : 'cursor-pointer'
+        } ${
           isSelected
             ? 'bg-blue-600 text-white border-blue-400 ring-4 ring-blue-500/20 scale-105'
             : 'bg-white/95 backdrop-blur-md text-slate-800 border-slate-200 hover:bg-slate-50'
@@ -209,13 +218,20 @@ export default function BuildingView({
   onNavigateToDashboard,
   selectedBuilding = 'SVH',
   setSelectedBuilding,
+  assignedBuilding = 'All',
 }) {
-  const activeBuilding = selectedBuilding === 'All' ? 'SVH' : selectedBuilding;
+  const isBuildingLocked = Boolean(assignedBuilding && assignedBuilding !== 'All');
+  const activeBuilding = isBuildingLocked
+    ? assignedBuilding
+    : selectedBuilding === 'All'
+    ? 'SVH'
+    : selectedBuilding;
+
   const [selectedFloorId, setSelectedFloorId] = useState(null);
   const [selectedRoomId, setSelectedRoomId] = useState(null);
   const [activeTab, setActiveTab] = useState('3D Campus');
   const [isLayersOpen, setIsLayersOpen] = useState(true);
-  const [buildingData, setBuildingData] = useState(null);
+  const [allSnapshots, setAllSnapshots] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const [dataError, setDataError] = useState(null);
   const [lastUpdated, setLastUpdated] = useState(null);
@@ -227,70 +243,113 @@ export default function BuildingView({
     alerts: true,
   });
 
-  const loadBuilding = useCallback(async (showLoader = false) => {
+  const debounceTimerRef = useRef(null);
+
+  const loadAllCampusData = useCallback(async (showLoader = false) => {
     if (showLoader) setIsLoading(true);
     try {
       setDataError(null);
-      const result = await getBuildingSnapshot(activeBuilding);
-      if (!result) {
+      const entries = await Promise.all(
+        BUILDING_CODES.map(async (code) => {
+          const snapshot = await getBuildingSnapshot(code);
+          return [code, snapshot];
+        })
+      );
+
+      const snapshotMap = {};
+      entries.forEach(([code, snapshot]) => {
+        if (snapshot) snapshotMap[code] = snapshot;
+      });
+
+      if (Object.keys(snapshotMap).length === 0) {
         throw new Error('Unable to load building information.');
       }
-      setBuildingData(result);
+
+      setAllSnapshots(snapshotMap);
       setLastUpdated(new Date());
-
-      const floors = result.floors || [];
-      const rooms = result.rooms || [];
-
-      setSelectedFloorId((previous) => {
-        const exists = floors.some((floor) => floor.id === previous);
-        return exists ? previous : floors[0]?.id ?? null;
-      });
-
-      setSelectedRoomId((previous) => {
-        const exists = rooms.some((room) => room.id === previous);
-        return exists ? previous : rooms[0]?.id ?? null;
-      });
     } catch (error) {
       console.error('Building Explorer error:', error);
       setDataError(error.message || 'Failed to load building data.');
     } finally {
       setIsLoading(false);
     }
-  }, [activeBuilding]);
+  }, []);
 
   useEffect(() => {
-    loadBuilding(true);
-  }, [loadBuilding]);
+    loadAllCampusData(true);
+  }, [loadAllCampusData]);
 
   useEffect(() => {
     const subscription = subscribeToTelemetry(() => {
-      loadBuilding(false);
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = setTimeout(() => {
+        loadAllCampusData(false);
+      }, 1500);
     });
+
+    const fallbackInterval = setInterval(() => {
+      loadAllCampusData(false);
+    }, 30000);
+
     return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      clearInterval(fallbackInterval);
       if (subscription && typeof subscription.unsubscribe === 'function') {
         subscription.unsubscribe();
       }
     };
-  }, [loadBuilding]);
+  }, [loadAllCampusData]);
 
+  const buildingData = allSnapshots[activeBuilding] || null;
   const building = buildingData?.building || null;
   const floors = buildingData?.floors || [];
   const rooms = buildingData?.rooms || [];
 
-  const currentFloor = floors.find((floor) => floor.id === selectedFloorId) || floors[0] || null;
+  useEffect(() => {
+    setSelectedFloorId((previous) => {
+      const exists = floors.some((floor) => floor.id === previous);
+      return exists ? previous : floors[0]?.id ?? null;
+    });
+
+    setSelectedRoomId((previous) => {
+      const exists = rooms.some((room) => room.id === previous);
+      return exists ? previous : rooms[0]?.id ?? null;
+    });
+  }, [activeBuilding, floors, rooms]);
+
+  const campusStats = useMemo(() => {
+    const mapped = {};
+    BUILDING_CODES.forEach((code) => {
+      const snap = allSnapshots[code];
+      if (snap) {
+        mapped[code] = {
+          code,
+          name: snap.building?.name,
+          floorsCount: snap.floors?.length || 0,
+          roomsCount: snap.rooms?.length || 0,
+          ...getBuildingStats(snap.rooms || []),
+        };
+      }
+    });
+    return mapped;
+  }, [allSnapshots]);
+
+  const currentFloor =
+    floors.find((floor) => floor.id === selectedFloorId) || floors[0] || null;
 
   const currentFloorRooms = useMemo(() => {
     if (!currentFloor) return [];
     return rooms.filter((room) => room.floor_id === currentFloor.id);
   }, [rooms, currentFloor]);
 
-  const selectedRoom = rooms.find((room) => room.id === selectedRoomId) || currentFloorRooms[0] || null;
+  const selectedRoom =
+    rooms.find((room) => room.id === selectedRoomId) || currentFloorRooms[0] || null;
   const roomReading = selectedRoom?.latestReading || {};
   const selectedRoomStatus = selectedRoom
     ? getRoomStatus(selectedRoom)
     : { label: 'No data', color: 'green' };
 
-  const buildingStats = useMemo(() => getBuildingStats(rooms), [rooms]);
+  const buildingStats = campusStats[activeBuilding] || getBuildingStats(rooms);
 
   const buildingLabel = {
     SVH: 'SVH',
@@ -298,39 +357,33 @@ export default function BuildingView({
     LAW: 'Law Block',
   };
 
-  const [campusStats, setCampusStats] = useState({});
-
-  useEffect(() => {
-    let cancelled = false;
-    async function loadAllBuildings() {
-      const results = await Promise.all(
-        BUILDING_CODES.map(async (code) => {
-          const result = await getBuildingSnapshot(code);
-          if (!result) return null;
-          return {
-            code,
-            name: result.building?.name,
-            floorsCount: result.floors?.length || 0,
-            roomsCount: result.rooms?.length || 0,
-            ...getBuildingStats(result.rooms || []),
-          };
-        })
-      );
-      if (!cancelled) {
-        const mapped = {};
-        results.filter(Boolean).forEach((item) => {
-          mapped[item.code] = item;
-        });
-        setCampusStats(mapped);
-      }
+  const get3DBuildingColor = (code, defaultColor) => {
+    const stats = campusStats[code];
+    if (!stats) return defaultColor;
+    if (layers.alerts && stats.hasCriticalAlert) return '#ef4444';
+    if (layers.energyNetwork) {
+      return stats.power > 45 ? '#f59e0b' : '#10b981';
     }
-    loadAllBuildings();
-    return () => {
-      cancelled = true;
-    };
-  }, [lastUpdated]);
+    if (layers.occupancy) {
+      return stats.occupancyPct > 0 ? '#10b981' : defaultColor;
+    }
+    if (layers.environmental) return '#0ea5e9';
+    return defaultColor;
+  };
+
+  const formatBuildingTagStats = (code) => {
+    const stats = campusStats[code];
+    if (!stats) return 'Syncing...';
+    const parts = [];
+    if (layers.occupancy) parts.push(`${stats.occupancyPct}% occupied (${stats.occupancy})`);
+    if (layers.energyNetwork || !layers.occupancy) {
+      parts.push(`${stats.power.toFixed(1)} kW`);
+    }
+    return parts.join(' · ');
+  };
 
   const handleBuildingChange = (code) => {
+    if (isBuildingLocked) return;
     if (typeof setSelectedBuilding === 'function') {
       setSelectedBuilding(code);
     }
@@ -404,7 +457,7 @@ export default function BuildingView({
       <div className="h-full flex flex-col items-center justify-center gap-3 bg-slate-50">
         <RefreshCw className="w-8 h-8 text-blue-600 animate-spin" />
         <p className="text-sm font-semibold text-slate-600">
-          Loading campus data from Supabase...
+          Loading campus data 
         </p>
       </div>
     );
@@ -416,7 +469,7 @@ export default function BuildingView({
         <AlertTriangle className="w-10 h-10 text-red-500" />
         <p className="text-sm text-red-600 text-center">{dataError}</p>
         <button
-          onClick={() => loadBuilding(true)}
+          onClick={() => loadAllCampusData(true)}
           className="px-5 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold cursor-pointer"
         >
           Retry
@@ -441,7 +494,7 @@ export default function BuildingView({
                 Explore buildings, floors and room-level operating conditions.
               </p>
               <p className="text-[10px] text-amber-600 font-semibold mt-1">
-                SIMULATED SENSOR DATA
+                 SENSOR DATA
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -451,7 +504,7 @@ export default function BuildingView({
                   : 'Waiting for readings'}
               </span>
               <button
-                onClick={() => loadBuilding(true)}
+                onClick={() => loadAllCampusData(true)}
                 className="p-2 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
                 title="Refresh building data"
               >
@@ -491,8 +544,9 @@ export default function BuildingView({
               <div className="flex items-center gap-3 flex-wrap">
                 <select
                   value={activeBuilding}
+                  disabled={isBuildingLocked}
                   onChange={(event) => handleBuildingChange(event.target.value)}
-                  className="appearance-none bg-slate-100 border border-slate-300 rounded-xl pl-3 pr-8 py-1.5 text-xs font-bold text-slate-800 outline-none cursor-pointer"
+                  className="appearance-none bg-slate-100 border border-slate-300 rounded-xl pl-3 pr-8 py-1.5 text-xs font-bold text-slate-800 outline-none cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
                 >
                   <option value="SVH">SVH</option>
                   <option value="ENG">Engineering Block</option>
@@ -550,45 +604,51 @@ export default function BuildingView({
                           position={[-8, 0, -5]}
                           size={[4.5, 2.2, 3.2]}
                           floorsCount={campusStats.SVH?.floorsCount || 3}
-                          baseColor={layers.environmental ? '#10b981' : '#64748b'}
+                          baseColor={get3DBuildingColor('SVH', '#64748b')}
                           isSelected={activeBuilding === 'SVH'}
                           onClick={() => handleBuildingChange('SVH')}
                         />
                         <FloatingTag
                           position={[-8, 3.0, -5]}
                           name="SVH"
-                          stats={`${campusStats.SVH?.occupancyPct ?? 0}% occupied · ${(campusStats.SVH?.power || 0).toFixed(1)} kW`}
+                          stats={formatBuildingTagStats('SVH')}
+                          isAlert={layers.alerts && campusStats.SVH?.hasCriticalAlert}
                           isSelected={activeBuilding === 'SVH'}
+                          disabled={isBuildingLocked && activeBuilding !== 'SVH'}
                           onClick={() => handleBuildingChange('SVH')}
                         />
                         <DetailedBuilding
                           position={[7, 0, -6]}
                           size={[5, 3.4, 3.5]}
                           floorsCount={campusStats.ENG?.floorsCount || 4}
-                          baseColor={layers.environmental ? '#10b981' : '#475569'}
+                          baseColor={get3DBuildingColor('ENG', '#475569')}
                           isSelected={activeBuilding === 'ENG'}
                           onClick={() => handleBuildingChange('ENG')}
                         />
                         <FloatingTag
                           position={[7, 4.2, -6]}
                           name="Engineering Block"
-                          stats={`${campusStats.ENG?.occupancyPct ?? 0}% occupied · ${(campusStats.ENG?.power || 0).toFixed(1)} kW`}
+                          stats={formatBuildingTagStats('ENG')}
+                          isAlert={layers.alerts && campusStats.ENG?.hasCriticalAlert}
                           isSelected={activeBuilding === 'ENG'}
+                          disabled={isBuildingLocked && activeBuilding !== 'ENG'}
                           onClick={() => handleBuildingChange('ENG')}
                         />
                         <DetailedBuilding
                           position={[0, 0, 8]}
                           size={[4.8, 2.6, 3]}
                           floorsCount={campusStats.LAW?.floorsCount || 4}
-                          baseColor={layers.environmental ? '#10b981' : '#64748b'}
+                          baseColor={get3DBuildingColor('LAW', '#64748b')}
                           isSelected={activeBuilding === 'LAW'}
                           onClick={() => handleBuildingChange('LAW')}
                         />
                         <FloatingTag
                           position={[0, 3.2, 8]}
                           name="Law Block"
-                          stats={`${campusStats.LAW?.occupancyPct ?? 0}% occupied · ${(campusStats.LAW?.power || 0).toFixed(1)} kW`}
+                          stats={formatBuildingTagStats('LAW')}
+                          isAlert={layers.alerts && campusStats.LAW?.hasCriticalAlert}
                           isSelected={activeBuilding === 'LAW'}
+                          disabled={isBuildingLocked && activeBuilding !== 'LAW'}
                           onClick={() => handleBuildingChange('LAW')}
                         />
                       </>

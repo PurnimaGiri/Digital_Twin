@@ -1,331 +1,207 @@
-
 import os
+import glob
 import time
 import random
-from datetime import datetime, timezone
-
+from pathlib import Path
+from zoneinfo import ZoneInfo
+import kagglehub
+import pandas as pd
+from datetime import datetime, timezone, timedelta
+from supabase import create_client, Client
 from dotenv import load_dotenv
-from supabase import create_client
 
-# ---------------------------------
-# 1. CONFIGURATION
-# ---------------------------------
+ROOT_DIR = Path(__file__).resolve().parent.parent
+env_path = ROOT_DIR / ".env"
 
-load_dotenv()
+if env_path.exists():
+    with open(env_path, "r", encoding="utf-8-sig") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, val = line.split("=", 1)
+                os.environ[key.strip()] = val.strip().strip('"').strip("'")
+else:
+    load_dotenv(ROOT_DIR / ".env.local")
 
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+SUPABASE_URL = os.getenv("VITE_SUPABASE_URL")
+SUPABASE_KEY = os.getenv("VITE_SUPABASE_PUBLISHABLE_KEY")
+IST = ZoneInfo("Asia/Kolkata")
 
-INTERVAL = 30
-EXPECTED_ROOMS = 91
-
-REALISTIC_MODE = "realistic"
-DEMO_MODE = "demo"
-
-# Initial simulation validation limits
-MIN_TEMPERATURE = 15
-MAX_TEMPERATURE = 40
-
-MIN_HUMIDITY = 20
-MAX_HUMIDITY = 90
-
-MIN_CO2 = 300
-MAX_CO2 = 3000
-
-MAX_ROOM_POWER_KW = 15
-
-if not SUPABASE_URL or not SUPABASE_KEY:
-    raise ValueError("Missing Supabase credentials in simulator/.env")
-
-supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 
-# ---------------------------------
-# 2. FETCH ALL ROOMS
-# ---------------------------------
+def load_kaggle_datasets():
+    """Load Kaggle UCI dataset and split into occupied (9-5) and unoccupied (5-9) pools."""
+    print("Kaggle se dataset download/load ho raha hai...")
+    path = kagglehub.dataset_download("robmarkcole/occupancy-detection-data-set-uci")
 
-def fetch_rooms():
-    response = (
-        supabase
-        .table("Rooms")
-        .select("id, room_no, floor_id, capacity")
-        .order("id")
-        .execute()
+    files = (
+        glob.glob(os.path.join(path, "*training*"))
+        or glob.glob(os.path.join(path, "*.txt"))
+        + glob.glob(os.path.join(path, "*.csv"))
     )
+    if not files:
+        raise FileNotFoundError(f"Dataset file nahi mili: {path}")
 
-    rooms = response.data
-
-    if len(rooms) != EXPECTED_ROOMS:
-        raise ValueError(
-            f"Expected {EXPECTED_ROOMS} rooms, found {len(rooms)}"
-        )
-
-    for room in rooms:
-        if not isinstance(room.get("capacity"), (int, float)):
-            raise ValueError(
-                f"Invalid capacity for room {room['room_no']}"
-            )
-
-        if room["capacity"] <= 0:
-            raise ValueError(
-                f"Non-positive capacity for room {room['room_no']}"
-            )
-
-    print(f"Successfully loaded {len(rooms)} rooms.")
-    return rooms
-
-
-# ---------------------------------
-# 3. SIMULATE OCCUPANCY
-# ---------------------------------
-
-def generate_occupancy(capacity, current_time, mode=REALISTIC_MODE):
-
-    capacity = int(capacity)
-
-    weekday = current_time.weekday() < 5
-    hour = current_time.hour
-
-    if mode == REALISTIC_MODE:
-        if weekday and 8 <= hour < 17:
-            active_probability = 0.75
-        elif weekday and (7 <= hour < 8 or 17 <= hour < 19):
-            active_probability = 0.30
-        elif not weekday and 9 <= hour < 17:
-            active_probability = 0.20
-        else:
-            active_probability = 0.05
-
-    elif mode == DEMO_MODE:
-        if 8 <= hour < 17:
-            active_probability = 0.95
-        elif 17 <= hour < 22:
-            active_probability = 0.75
-        elif 6 <= hour < 8:
-            active_probability = 0.50
-        else:
-            active_probability = 0.40
-
-    else:
-        raise ValueError(f"Invalid simulation mode: {mode}")
-
-    if random.random() < active_probability:
-        minimum = max(1, int(capacity * 0.20))
-        occupancy = random.randint(minimum, capacity)
-    else:
-        occupancy = 0
-
-    return occupancy
-
-
-# ---------------------------------
-# 4. GENERATE SENSOR READINGS
-# ---------------------------------
-
-def generate_reading(room, current_time, mode=REALISTIC_MODE):
-
-    capacity = int(room["capacity"])
-
-    occupancy = generate_occupancy(
-        capacity,
-        current_time,
-        mode
-    )
-
-    temperature = round(
-        random.uniform(22.0, 25.0) + occupancy * 0.025,
-        2
-    )
-
-    humidity = round(random.uniform(35.0, 65.0), 2)
-
-    co2 = int(
-        420 + occupancy * 18 + random.uniform(-30, 80)
-    )
-    co2 = max(400, co2)
-
-    if occupancy > 0:
-        energy_kw = round(
-            random.uniform(1.2, 2.0) + occupancy * 0.035,
-            2
-        )
-    else:
-        energy_kw = round(random.uniform(0.3, 1.0), 2)
-
-    return {
-        "room_id": room["id"],
-        "occupancy": occupancy,
-        "temperature": temperature,
-        "humidity": humidity,
-        "co2": co2,
-        "energy_kw": energy_kw,
-        "recorded_at": datetime.now(timezone.utc).isoformat()
-    }
-
-
-# ---------------------------------
-# 5. VALIDATE SENSOR READINGS
-# ---------------------------------
-
-def validate_reading(reading, room):
-
-    capacity = int(room["capacity"])
-
-    checks = {
-        "occupancy": (
-            isinstance(reading["occupancy"], int)
-            and 0 <= reading["occupancy"] <= capacity
-        ),
-
-        "temperature": (
-            MIN_TEMPERATURE
-            <= reading["temperature"]
-            <= MAX_TEMPERATURE
-        ),
-
-        "humidity": (
-            MIN_HUMIDITY
-            <= reading["humidity"]
-            <= MAX_HUMIDITY
-        ),
-
-        "co2": (
-            MIN_CO2
-            <= reading["co2"]
-            <= MAX_CO2
-        ),
-
-        "energy_kw": (
-            0 <= reading["energy_kw"] <= MAX_ROOM_POWER_KW
-        )
-    }
-
-    invalid_fields = [
-        field for field, valid in checks.items()
-        if not valid
-    ]
-
-    return len(invalid_fields) == 0, invalid_fields
-
-
-# ---------------------------------
-# 6. INSERT VALID READINGS
-# ---------------------------------
-
-def insert_readings(rooms, mode=REALISTIC_MODE):
-
-    current_time = datetime.now().astimezone()
-
-    valid_readings = []
-    rejected_count = 0
-
-    for room in rooms:
-
-        reading = generate_reading(
-            room,
-            current_time,
-            mode
-        )
-
-        is_valid, invalid_fields = validate_reading(
-            reading,
-            room
-        )
-
-        if is_valid:
-            valid_readings.append(reading)
-
-        else:
-            rejected_count += 1
-
-            print(
-                f"REJECTED: Room {room['room_no']} | "
-                f"Invalid fields: {', '.join(invalid_fields)}"
-            )
-
-    inserted_count = 0
-
-    if valid_readings:
-        response = (
-            supabase
-            .table("telemetry_readings")
-            .insert(valid_readings)
-            .execute()
-        )
-
-        inserted_count = len(response.data or [])
-
-    total_occupancy = sum(
-        reading["occupancy"]
-        for reading in valid_readings
-    )
-
-    total_energy = sum(
-        reading["energy_kw"]
-        for reading in valid_readings
-    )
+    df = pd.read_csv(files[0])
+    occupied_df = df[df["Occupancy"] == 1].reset_index(drop=True)
+    unoccupied_df = df[df["Occupancy"] == 0].reset_index(drop=True)
 
     print(
-        f"\n[{current_time.strftime('%Y-%m-%d %H:%M:%S')}] "
-        f"Simulation mode: {mode.upper()}"
+        f"Dataset ready: {len(occupied_df)} occupied rows (9 AM–5 PM) | "
+        f"{len(unoccupied_df)} unoccupied rows (5 PM–9 AM)"
     )
-
-    print(f"Valid readings: {inserted_count}")
-    print(f"Rejected readings: {rejected_count}")
-    print(f"Total occupancy: {total_occupancy}")
-    print(f"Combined power load: {total_energy:.2f} kW")
-    print("-" * 50)
+    return occupied_df, unoccupied_df
 
 
-# ---------------------------------
-# 7. CONTINUOUS SIMULATOR
-# ---------------------------------
+OCC_DF, UNOCC_DF = load_kaggle_datasets()
 
-def main():
 
-    print("=" * 50)
-    print("CAMPUS TWIN ENERGYMIND")
-    print("PYTHON IOT SIMULATOR")
-    print("=" * 50)
+def initialize_room_pointers():
+    response = supabase.table("Rooms").select("id, capacity").execute()
+    rooms = response.data or []
 
-    print("\nSelect Simulation Mode:")
-    print("1. Realistic Mode (time-based occupancy)")
-    print("2. Demo Mode (higher occupancy for presentation)")
+    room_pointers = {}
+    for index, room in enumerate(rooms):
+        is_scheduled_class = (index % 4) != 0  # ~75% rooms active during 9-5
+        room_pointers[room["id"]] = {
+            "occ_idx": (index * 23) % len(OCC_DF),
+            "unocc_idx": (index * 71) % len(UNOCC_DF),
+            "capacity": room.get("capacity") or 40,
+            "scheduled_class": is_scheduled_class,
+        }
+    print(f"Total {len(room_pointers)} rooms initialized.")
+    return room_pointers
 
-    choice = input("\nEnter your choice (1/2): ").strip()
 
-    if choice == "1":
-        mode = REALISTIC_MODE
-    elif choice == "2":
-        mode = DEMO_MODE
+def build_room_reading(room_id: str, info: dict, target_ist: datetime, target_iso: str) -> dict:
+    """Generate a single realistic Kaggle-backed telemetry reading for a given IST timestamp."""
+    cap = info["capacity"]
+    is_weekday = target_ist.weekday() < 5  # Mon-Fri (Saturday/Sunday lighter or zero)
+    is_campus_hours = (9 <= target_ist.hour < 17) and is_weekday
+
+    if is_campus_hours and info["scheduled_class"]:
+        row = OCC_DF.iloc[info["occ_idx"]]
+        info["occ_idx"] = (info["occ_idx"] + 1) % len(OCC_DF)
+
+        # Peak occupancy between 10 AM and 3 PM; slightly lighter at 9 AM & 4 PM
+        peak_factor = 1.0 if 10 <= target_ist.hour <= 15 else 0.70
+        min_occ = max(1, int(cap * 0.40 * peak_factor))
+        max_occ = max(min_occ + 1, int(cap * 0.90 * peak_factor))
+        occupancy = random.randint(min_occ, max_occ)
+
+        base_kw = 0.25
+        hvac_and_light_kw = 1.8 + (occupancy * 0.04)
+        energy_kw = round(base_kw + hvac_and_light_kw, 2)
+
+        temp_val = max(21.0, min(28.0, round(float(row["Temperature"]) + 2.0, 1)))
+        hum_val = max(35.0, min(75.0, round(float(row["Humidity"]) + 15.0, 1)))
+        co2_val = max(650, min(1800, int(round(float(row["CO2"])))))
     else:
-        print("Invalid choice. Exiting simulator.")
+        row = UNOCC_DF.iloc[info["unocc_idx"]]
+        info["unocc_idx"] = (info["unocc_idx"] + 1) % len(UNOCC_DF)
+
+        occupancy = 0
+        # 5% of empty rooms have lights/AC accidentally left on so recommendations trigger
+        ghost_waste = random.random() < 0.05
+        energy_kw = round(random.uniform(1.4, 2.2), 2) if ghost_waste else round(random.uniform(0.08, 0.18), 2)
+
+        temp_val = max(18.0, min(32.0, round(float(row["Temperature"]), 1)))
+        hum_val = max(30.0, min(80.0, round(float(row["Humidity"]) + 12.0, 1)))
+        co2_val = max(380, min(520, int(round(float(row["CO2"])))))
+
+    return {
+        "room_id": room_id,
+        "occupancy": occupancy,
+        "temperature": temp_val,
+        "humidity": hum_val,
+        "co2": co2_val,
+        "energy_kw": energy_kw,
+        "recorded_at": target_iso,
+    }
+
+
+def backfill_historical_data(room_pointers: dict, days: int = 7):
+    """Populate past 7 days of hourly telemetry if historical data doesn't exist yet."""
+    now_utc = datetime.now(timezone.utc)
+    cutoff_iso = (now_utc - timedelta(days=days - 1)).isoformat()
+
+    # Check if we already have historical data older than 24 hours
+    existing = (
+        supabase.table("telemetry_readings")
+        .select("id")
+        .lt("recorded_at", cutoff_iso)
+        .limit(1)
+        .execute()
+    )
+    if existing.data:
+        print("Historical analytics data already available in database. Skipping backfill.")
         return
 
-    print(f"\nSelected Mode: {mode.upper()}")
+    print(f"Generating {days} days of historical hourly telemetry for Analytics & Reports...")
+    start_utc = now_utc - timedelta(days=days)
+    current_utc = start_utc.replace(minute=0, second=0, microsecond=0)
 
-    rooms = fetch_rooms()
+    batch = []
+    total_inserted = 0
 
-    print("\nSimulator started.")
-    print(f"Update interval: {INTERVAL} seconds")
-    print("Press CTRL + C to stop.")
-    print("-" * 50)
+    while current_utc < now_utc:
+        current_ist = current_utc.astimezone(IST)
+        iso_str = current_utc.isoformat()
 
-    try:
-        while True:
+        for room_id, info in room_pointers.items():
+            batch.append(build_room_reading(room_id, info, current_ist, iso_str))
 
-            start_time = time.monotonic()
+        # Insert in chunks of 1,000 rows to avoid payload size limits
+        if len(batch) >= 1000:
+            supabase.table("telemetry_readings").insert(batch, returning="minimal").execute()
+            total_inserted += len(batch)
+            batch = []
 
-            insert_readings(rooms, mode)
+        current_utc += timedelta(hours=1)
 
-            elapsed = time.monotonic() - start_time
-            sleep_time = max(0, INTERVAL - elapsed)
+    if batch:
+        supabase.table("telemetry_readings").insert(batch, returning="minimal").execute()
+        total_inserted += len(batch)
 
-            time.sleep(sleep_time)
+    print(f"Backfill complete: {total_inserted} historical readings inserted for analysis!")
 
-    except KeyboardInterrupt:
-        print("\nSimulator stopped by user.")
+
+def run_kaggle_replay():
+    room_pointers = initialize_room_pointers()
+    if not room_pointers:
+        print("Database mein rooms nahi mile.")
+        return
+
+    # Ensure 7 days of historical 9-to-5 & 5-to-9 data exists for Analytics
+    backfill_historical_data(room_pointers, days=7)
+
+    print("Live streaming shuru (9 AM - 5 PM Active | 5 PM - 9 AM Zero Occupancy)...")
+    while True:
+        now_utc = datetime.now(timezone.utc)
+        now_ist = now_utc.astimezone(IST)
+        now_iso = now_utc.isoformat()
+
+        payload = [
+            build_room_reading(room_id, info, now_ist, now_iso)
+            for room_id, info in room_pointers.items()
+        ]
+
+        try:
+            supabase.table("telemetry_readings").insert(payload, returning="minimal").execute()
+            total_occ = sum(r["occupancy"] for r in payload)
+            total_kw = round(sum(r["energy_kw"] for r in payload), 1)
+            is_active = (9 <= now_ist.hour < 17) and (now_ist.weekday() < 5)
+            mode_label = "DAYTIME (9-5 ACTIVE)" if is_active else "AFTER-HOURS (0 OCC)"
+            print(
+                f"[{now_ist.strftime('%H:%M:%S')} IST | {mode_label}] "
+                f"Rooms: {len(payload)} | Students: {total_occ} | Load: {total_kw} kW"
+            )
+        except Exception as e:
+            print(f"Data bhejne mein error aaya: {e}")
+
+        time.sleep(30)
 
 
 if __name__ == "__main__":
-    main()
+    run_kaggle_replay()

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import EnergyMindDashboard from './components/dashboard';
 import BuildingView from './components/BuildingView';
 import AlertsView from './components/AlertsView';
@@ -22,8 +22,59 @@ import {
   Settings,
   X,
   Menu,
+  LogOut,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
+
+const NAV_ITEMS = [
+  { id: 'Dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'Building', label: 'Building', icon: Building2 },
+  { id: 'Alerts', label: 'Alerts', icon: Bell, showAlertBadge: true },
+  { id: 'Recommendations', label: 'Recommendations', icon: Lightbulb },
+  { id: 'Analytics', label: 'Analytics', icon: BarChart3 },
+  { id: 'Reports', label: 'Reports', icon: FileText },
+  { id: 'Users', label: 'Users', icon: Users },
+  { id: 'Settings', label: 'Settings', icon: Settings },
+];
+
+const DESIGNATION_TABS = {
+  'Facility Administrator': [
+    'Dashboard',
+    'Building',
+    'Alerts',
+    'Recommendations',
+    'Analytics',
+    'Reports',
+    'Users',
+    'Settings',
+  ],
+  'Energy Manager': [
+    'Dashboard',
+    'Building',
+    'Alerts',
+    'Recommendations',
+    'Analytics',
+    'Reports',
+    'Settings',
+  ],
+  'Operations Staff': [
+    'Dashboard',
+    'Building',
+    'Alerts',
+    'Recommendations',
+    'Settings',
+  ],
+  'Read-only User': ['Dashboard', 'Building', 'Settings'],
+};
+
+function normalizeBuildingScope(rawScope) {
+  if (!rawScope || rawScope === 'All') return 'All';
+  const upper = rawScope.trim().toUpperCase();
+  if (upper === 'ENG' || upper.includes('ENGINEERING')) return 'ENG';
+  if (upper === 'LAW' || upper.includes('LAW')) return 'LAW';
+  if (upper === 'SVH' || upper.includes('SVH')) return 'SVH';
+  return rawScope;
+}
 
 export default function App() {
   const [email, setEmail] = useState('');
@@ -34,36 +85,61 @@ export default function App() {
   const [loginSuccess, setLoginSuccess] = useState(false);
   const [formMessage, setFormMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
+
   const [currentUser, setCurrentUser] = useState(null);
   const [currentProfile, setCurrentProfile] = useState(null);
   const [isCheckingSession, setIsCheckingSession] = useState(true);
+  const [activeAlertCount, setActiveAlertCount] = useState(0);
 
-  const [activeNav, setActiveNav] = useState('Dashboard');
+  const [activeNav, setActiveNav] = useState(
+    () => sessionStorage.getItem('campustwin_active_nav') || 'Dashboard'
+  );
   const [selectedBuilding, setSelectedBuilding] = useState('All');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  const validateUserProfile = async (user) => {
+  useEffect(() => {
+    sessionStorage.setItem('campustwin_active_nav', activeNav);
+  }, [activeNav]);
+
+  const validateUserProfile = useCallback(async (user) => {
     try {
       const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('full_name, role, is_approved')
+        .from('user_profiles')
+        .select('id, full_name, email, post, designation, assigned_building, status')
         .eq('id', user.id)
         .single();
 
-      if (
-        profileError ||
-        !profile?.is_approved ||
-        !['admin', 'staff'].includes(profile.role)
-      ) {
+      if (profileError || !profile) {
         await supabase.auth.signOut();
         setCurrentUser(null);
         setCurrentProfile(null);
-        setFormMessage('Your account is awaiting university approval.');
+        setFormMessage('No authorized university profile found for this email.');
         return false;
       }
 
+      if (profile.status === 'Inactive') {
+        await supabase.auth.signOut();
+        setCurrentUser(null);
+        setCurrentProfile(null);
+        setFormMessage('Your CampusTwin account has been deactivated. Contact the Facility Administrator.');
+        return false;
+      }
+
+      if (profile.status === 'Pending') {
+        await supabase
+          .from('user_profiles')
+          .update({ status: 'Active', last_login_at: new Date().toISOString() })
+          .eq('id', user.id);
+        profile.status = 'Active';
+      }
+
+      const normalizedScope = normalizeBuildingScope(profile.assigned_building);
+      profile.assigned_building = normalizedScope;
+
       setCurrentUser(user);
       setCurrentProfile(profile);
+      setSelectedBuilding(normalizedScope !== 'All' ? normalizedScope : 'All');
+
       return true;
     } catch (err) {
       await supabase.auth.signOut();
@@ -72,14 +148,16 @@ export default function App() {
       setFormMessage(err.message || 'Authorization failed.');
       return false;
     }
-  };
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
 
     const initializeSession = async () => {
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
         if (session?.user && isMounted) {
           await validateUserProfile(session.user);
         }
@@ -92,14 +170,17 @@ export default function App() {
 
     initializeSession();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (event === 'SIGNED_OUT') {
         setCurrentUser(null);
         setCurrentProfile(null);
         setOtpSent(false);
         setOtp('');
         setActiveNav('Dashboard');
-      } else if (session?.user && !currentUser) {
+        sessionStorage.removeItem('campustwin_active_nav');
+      } else if (session?.user) {
         await validateUserProfile(session.user);
       }
     });
@@ -108,9 +189,62 @@ export default function App() {
       isMounted = false;
       subscription?.unsubscribe();
     };
-  }, []);
+  }, [validateUserProfile]);
 
-  const handleSubmit = async (e) => {
+  useEffect(() => {
+    if (!currentUser?.id) return;
+
+    const fetchAlertCount = async () => {
+      const { count } = await supabase
+        .from('alerts')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'active');
+      setActiveAlertCount(count || 0);
+    };
+
+    fetchAlertCount();
+
+    const channel = supabase
+      .channel('app-shell-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'alerts' },
+        fetchAlertCount
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'user_profiles',
+          filter: `id=eq.${currentUser.id}`,
+        },
+        () => validateUserProfile(currentUser)
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [currentUser, validateUserProfile]);
+
+  const allowedNavItems = useMemo(() => {
+    const designation = currentProfile?.designation || 'Read-only User';
+    const allowedIds = DESIGNATION_TABS[designation] || DESIGNATION_TABS['Read-only User'];
+    return NAV_ITEMS.filter((item) => allowedIds.includes(item.id));
+  }, [currentProfile?.designation]);
+
+  useEffect(() => {
+    if (
+      currentProfile &&
+      allowedNavItems.length > 0 &&
+      !allowedNavItems.some((item) => item.id === activeNav)
+    ) {
+      setActiveNav('Dashboard');
+    }
+  }, [currentProfile, allowedNavItems, activeNav]);
+
+  const handleSendOtp = async (e) => {
     e.preventDefault();
     setFormMessage('');
     setSuccessMessage('');
@@ -126,7 +260,11 @@ export default function App() {
       });
 
       if (error) {
-        setFormMessage(error.message || 'Could not send the verification code.');
+        setFormMessage(
+          error.message.includes('Signups not allowed')
+            ? 'Email not registered. Ask your Facility Administrator to provision your account.'
+            : error.message || 'Could not send the verification code.'
+        );
         return;
       }
 
@@ -158,7 +296,7 @@ export default function App() {
       }
 
       setOtp('');
-      setSuccessMessage('A new verification code has been sent. Check your email.');
+      setSuccessMessage('A new 6-digit verification code has been sent via Brevo.');
     } catch (error) {
       setFormMessage(error.message || 'Could not resend the verification code.');
     } finally {
@@ -173,23 +311,32 @@ export default function App() {
     setIsLoading(true);
 
     try {
-      const { data, error } = await supabase.auth.verifyOtp({
-        email: email.trim(),
-        token: otp.trim(),
+      const cleanEmail = email.trim();
+      const cleanOtp = otp.trim();
+
+      let authResult = await supabase.auth.verifyOtp({
+        email: cleanEmail,
+        token: cleanOtp,
         type: 'email',
       });
 
-      if (error) {
+      if (authResult.error) {
+        const signupVerify = await supabase.auth.verifyOtp({
+          email: cleanEmail,
+          token: cleanOtp,
+          type: 'signup',
+        });
+        if (!signupVerify.error) {
+          authResult = signupVerify;
+        }
+      }
+
+      if (authResult.error || !authResult.data?.user) {
         setFormMessage('The verification code is invalid or expired. Please try again.');
         return;
       }
 
-      if (!data.user) {
-        setFormMessage('Could not verify your account.');
-        return;
-      }
-
-      const isValidated = await validateUserProfile(data.user);
+      const isValidated = await validateUserProfile(authResult.data.user);
       if (isValidated) {
         setLoginSuccess(true);
         setActiveNav('Dashboard');
@@ -211,6 +358,7 @@ export default function App() {
     setFormMessage('');
     setSuccessMessage('');
     setActiveNav('Dashboard');
+    sessionStorage.removeItem('campustwin_active_nav');
   };
 
   const getInitials = (name) => {
@@ -222,9 +370,10 @@ export default function App() {
 
   if (isCheckingSession) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-slate-900 text-white p-4">
-        <p className="text-sm font-medium tracking-wide animate-pulse">
-          Loading CampusTwin EnergyMind...
+      <div className="h-screen w-screen flex flex-col items-center justify-center bg-[#0B1727] text-white p-4 gap-3">
+        <div className="w-8 h-8 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
+        <p className="text-sm font-medium tracking-wide text-slate-300">
+          Initializing CampusTwin EnergyMind...
         </p>
       </div>
     );
@@ -232,7 +381,15 @@ export default function App() {
 
   if (currentUser && currentProfile) {
     const userName = currentProfile.full_name || currentUser.email || 'User';
-    const userRole = currentProfile.role || 'staff';
+    const userDesignation = currentProfile.designation || 'Read-only User';
+    const userPost = currentProfile.post || userDesignation;
+    const assignedBuilding = currentProfile.assigned_building || 'All';
+    const isBuildingLocked = assignedBuilding !== 'All';
+
+    const handleBuildingChange = (nextBldg) => {
+      if (isBuildingLocked) return;
+      setSelectedBuilding(nextBldg);
+    };
 
     return (
       <div className="flex h-screen w-screen overflow-hidden bg-slate-50 font-sans">
@@ -255,108 +412,87 @@ export default function App() {
                   <h1 className="text-white font-bold text-lg leading-tight">CampusTwin</h1>
                   <p className="text-blue-400 font-semibold text-sm">EnergyMind</p>
                 </div>
-                <button onClick={() => setIsMobileMenuOpen(false)} className="lg:hidden text-slate-400 hover:text-white">
+                <button
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="lg:hidden text-slate-400 hover:text-white cursor-pointer"
+                >
                   <X className="w-6 h-6" />
                 </button>
               </div>
 
               <nav className="mt-6 space-y-1">
-                <button
-                  onClick={() => { setActiveNav('Dashboard'); setIsMobileMenuOpen(false); }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-sm transition cursor-pointer ${
-                    activeNav === 'Dashboard' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <LayoutDashboard className="w-5 h-5" />
-                  Dashboard
-                </button>
-                <button
-                  onClick={() => { setActiveNav('Building'); setIsMobileMenuOpen(false); }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-sm transition cursor-pointer ${
-                    activeNav === 'Building' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <Building2 className="w-5 h-5" />
-                  Building
-                </button>
-                <button
-                  onClick={() => { setActiveNav('Alerts'); setIsMobileMenuOpen(false); }}
-                  className={`w-full flex items-center justify-between px-4 py-3 rounded-xl font-medium text-sm transition cursor-pointer ${
-                    activeNav === 'Alerts' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <Bell className="w-5 h-5" />
-                    Alerts
-                  </div>
-                </button>
-                <button
-                  onClick={() => { setActiveNav('Recommendations'); setIsMobileMenuOpen(false); }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-sm transition cursor-pointer ${
-                    activeNav === 'Recommendations' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <Lightbulb className="w-5 h-5" />
-                  Recommendations
-                </button>
-                <button
-                  onClick={() => { setActiveNav('Analytics'); setIsMobileMenuOpen(false); }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-sm transition cursor-pointer ${
-                    activeNav === 'Analytics' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <BarChart3 className="w-5 h-5" />
-                  Analytics
-                </button>
-                <button
-                  onClick={() => { setActiveNav('Reports'); setIsMobileMenuOpen(false); }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-sm transition cursor-pointer ${
-                    activeNav === 'Reports' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <FileText className="w-5 h-5" />
-                  Reports
-                </button>
-                <button
-                  onClick={() => { setActiveNav('Users'); setIsMobileMenuOpen(false); }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-sm transition cursor-pointer ${
-                    activeNav === 'Users' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <Users className="w-5 h-5" />
-                  Users
-                </button>
-                <button
-                  onClick={() => { setActiveNav('Settings'); setIsMobileMenuOpen(false); }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-sm transition cursor-pointer ${
-                    activeNav === 'Settings' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <Settings className="w-5 h-5" />
-                  Settings
-                </button>
+                {allowedNavItems.map((item) => {
+                  const IconComponent = item.icon;
+                  const isActive = activeNav === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setActiveNav(item.id);
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-4 py-3 rounded-xl font-medium text-sm transition cursor-pointer ${
+                        isActive
+                          ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30'
+                          : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <IconComponent className="w-5 h-5" />
+                        <span>{item.label}</span>
+                      </div>
+                      {item.showAlertBadge && activeAlertCount > 0 && (
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            isActive
+                              ? 'bg-white text-blue-600'
+                              : 'bg-red-500/20 text-red-400 border border-red-500/30'
+                          }`}
+                        >
+                          {activeAlertCount > 99 ? '99+' : activeAlertCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </nav>
             </div>
 
-            <div className="pt-4 border-t border-slate-800 flex items-center justify-between px-2">
+            <div className="pt-4 border-t border-slate-800 space-y-3 px-2">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-full bg-blue-100 text-blue-800 font-bold flex items-center justify-center text-sm shrink-0 uppercase">
                   {getInitials(userName)}
                 </div>
                 <div className="truncate">
-                  <p className="text-white text-sm font-semibold leading-tight truncate">{userName}</p>
-                  <p className="text-slate-400 text-xs truncate">
-                    {userRole === 'admin' ? 'Facility Administrator' : 'Staff Member'}
+                  <p className="text-white text-sm font-semibold leading-tight truncate">
+                    {userName}
+                  </p>
+                  <p className="text-blue-300 text-[11px] font-medium truncate">
+                    {userPost}
+                  </p>
+                  <p className="text-slate-400 text-[10px] truncate">
+                    {userDesignation}
                   </p>
                 </div>
               </div>
+
+              <button
+                onClick={handleSignOut}
+                className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-slate-800/80 hover:bg-red-500/20 text-slate-300 hover:text-red-300 text-xs font-semibold transition cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sign out
+              </button>
             </div>
           </div>
         </aside>
 
         <main className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
           <div className="lg:hidden p-4 bg-[#0B1727] text-white flex items-center justify-between">
-            <button onClick={() => setIsMobileMenuOpen(true)} className="p-2 rounded-lg bg-slate-800 text-slate-200">
+            <button
+              onClick={() => setIsMobileMenuOpen(true)}
+              className="p-2 rounded-lg bg-slate-800 text-slate-200 cursor-pointer"
+            >
               <Menu className="w-6 h-6" />
             </button>
             <span className="font-bold text-sm">{activeNav}</span>
@@ -366,25 +502,64 @@ export default function App() {
             <BuildingView
               onNavigateToDashboard={() => setActiveNav('Dashboard')}
               selectedBuilding={selectedBuilding}
-              setSelectedBuilding={setSelectedBuilding}
+              setSelectedBuilding={handleBuildingChange}
+              assignedBuilding={assignedBuilding}
             />
           )}
-          {activeNav === 'Alerts' && <AlertsView userName={userName} />}
-          {activeNav === 'Recommendations' && <RecommendationsView userName={userName} />}
-          {activeNav === 'Analytics' && <AnalyticsView userName={userName} />}
-          {activeNav === 'Reports' && <ReportsView userName={userName} />}
-          {activeNav === 'Users' && <UsersView userName={userName} />}
-          {activeNav === 'Settings' && <SettingsView userName={userName} />}
+          {activeNav === 'Alerts' && (
+            <AlertsView
+              userName={userName}
+              userDesignation={userDesignation}
+              assignedBuilding={assignedBuilding}
+              setActiveNav={setActiveNav}
+            />
+          )}
+          {activeNav === 'Recommendations' && (
+            <RecommendationsView
+              userName={userName}
+              userDesignation={userDesignation}
+              assignedBuilding={assignedBuilding}
+            />
+          )}
+          {activeNav === 'Analytics' && (
+            <AnalyticsView
+              userName={userName}
+              assignedBuilding={assignedBuilding}
+              setActiveNav={setActiveNav}
+            />
+          )}
+          {activeNav === 'Reports' && (
+            <ReportsView
+              userName={userName}
+              assignedBuilding={assignedBuilding}
+              setActiveNav={setActiveNav}
+            />
+          )}
+          {activeNav === 'Users' && (
+            <UsersView
+              userName={userName}
+              currentUserDesignation={userDesignation}
+              setActiveNav={setActiveNav}
+            />
+          )}
+          {activeNav === 'Settings' && (
+            <SettingsView
+              userName={userName}
+              userProfile={currentProfile}
+            />
+          )}
           {activeNav === 'Dashboard' && (
             <EnergyMindDashboard
               userName={userName}
-              userRole={userRole}
+              userRole={userDesignation}
+              userPost={userPost}
               userEmail={currentUser.email || ''}
               onSignOut={handleSignOut}
               activeNav={activeNav}
               setActiveNav={setActiveNav}
               selectedBuilding={selectedBuilding}
-              setSelectedBuilding={setSelectedBuilding}
+              setSelectedBuilding={handleBuildingChange}
+              assignedBuilding={assignedBuilding}
             />
           )}
         </main>
@@ -519,7 +694,7 @@ export default function App() {
             <p className="text-slate-500 text-xs sm:text-sm mt-1">
               {otpSent
                 ? `Enter the 6-digit code sent to ${email.trim()}`
-                : 'Sign in to CampusTwin EnergyMind'}
+                : 'Sign in with your verified IILM University email'}
             </p>
           </div>
 
@@ -546,7 +721,7 @@ export default function App() {
             </div>
           )}
 
-          <form onSubmit={otpSent ? handleVerifyOtp : handleSubmit}>
+          <form onSubmit={otpSent ? handleVerifyOtp : handleSendOtp}>
             {!otpSent ? (
               <>
                 <div className="mb-5">
@@ -558,7 +733,7 @@ export default function App() {
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Enter your university email"
+                    placeholder="name@iilm.edu"
                     autoComplete="email"
                     required
                     className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
@@ -570,7 +745,7 @@ export default function App() {
                   disabled={isLoading || !email.trim()}
                   className="w-full rounded-lg bg-slate-900 px-4 py-3 font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
                 >
-                  {isLoading ? 'Sending OTP...' : 'Send OTP'}
+                  {isLoading ? 'Sending OTP...' : 'Send Verification OTP'}
                   {!isLoading && <ArrowRight className="inline ml-2 h-4 w-4" />}
                 </button>
               </>
@@ -588,7 +763,7 @@ export default function App() {
                     maxLength={6}
                     value={otp}
                     onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="Enter the 6-digit code sent to your email"
+                    placeholder="••••••"
                     required
                     className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm tracking-widest outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-100 font-mono text-center text-lg"
                   />
@@ -599,7 +774,7 @@ export default function App() {
                   disabled={isLoading || isResending || otp.length !== 6}
                   className="w-full rounded-lg bg-slate-900 px-4 py-3 font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
                 >
-                  {isLoading ? 'Verifying...' : 'Verify OTP'}
+                  {isLoading ? 'Verifying...' : 'Verify OTP & Sign In'}
                 </button>
 
                 <div className="mt-3 flex flex-col sm:flex-row gap-2">
