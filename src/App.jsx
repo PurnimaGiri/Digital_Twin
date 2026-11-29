@@ -7,6 +7,7 @@ import AnalyticsView from './components/AnalyticsView';
 import ReportsView from './components/ReportsView';
 import UsersView from './components/UsersView';
 import SettingsView from './components/SettingsView';
+import AlertToastContainer from './components/AlertToastContainer';
 import {
   ArrowRight,
   Building2,
@@ -103,11 +104,36 @@ export default function App() {
 
   const validateUserProfile = useCallback(async (user) => {
     try {
-      const { data: profile, error: profileError } = await supabase
+      let { data: profile, error: profileError } = await supabase
         .from('user_profiles')
         .select('id, full_name, email, post, designation, assigned_building, status')
         .eq('id', user.id)
-        .single();
+        .maybeSingle();
+
+      if (!profile && user.email) {
+        const { data: preProvisioned, error: emailError } = await supabase
+          .from('user_profiles')
+          .select('id, full_name, email, post, designation, assigned_building, status')
+          .eq('email', user.email.toLowerCase())
+          .maybeSingle();
+
+        if (!emailError && preProvisioned) {
+          const { data: linkedProfile, error: linkError } = await supabase
+            .from('user_profiles')
+            .update({
+              id: user.id,
+              status: preProvisioned.status === 'Inactive' ? 'Inactive' : 'Active',
+              last_login_at: new Date().toISOString(),
+            })
+            .eq('email', user.email.toLowerCase())
+            .select('id, full_name, email, post, designation, assigned_building, status')
+            .single();
+
+          if (!linkError && linkedProfile) {
+            profile = linkedProfile;
+          }
+        }
+      }
 
       if (profileError || !profile) {
         await supabase.auth.signOut();
@@ -121,7 +147,9 @@ export default function App() {
         await supabase.auth.signOut();
         setCurrentUser(null);
         setCurrentProfile(null);
-        setFormMessage('Your CampusTwin account has been deactivated. Contact the Facility Administrator.');
+        setFormMessage(
+          'Your CampusTwin account has been deactivated. Contact the Facility Administrator.'
+        );
         return false;
       }
 
@@ -253,7 +281,7 @@ export default function App() {
 
     try {
       const { error } = await supabase.auth.signInWithOtp({
-        email: email.trim(),
+        email: email.trim().toLowerCase(),
         options: {
           shouldCreateUser: false,
         },
@@ -284,7 +312,7 @@ export default function App() {
 
     try {
       const { error } = await supabase.auth.signInWithOtp({
-        email: email.trim(),
+        email: email.trim().toLowerCase(),
         options: {
           shouldCreateUser: false,
         },
@@ -303,7 +331,6 @@ export default function App() {
       setIsResending(false);
     }
   };
-
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
     setFormMessage('');
@@ -311,7 +338,7 @@ export default function App() {
     setIsLoading(true);
 
     try {
-      const cleanEmail = email.trim();
+      const cleanEmail = email.trim().toLowerCase();
       const cleanOtp = otp.trim();
 
       let authResult = await supabase.auth.verifyOtp({
@@ -562,6 +589,31 @@ export default function App() {
               assignedBuilding={assignedBuilding}
             />
           )}
+
+          <AlertToastContainer
+            assignedBuilding={assignedBuilding}
+            onInspectAlert={(alert) => {
+              const code = normalizeBuildingScope(
+                alert.building_code || alert.building || ''
+              );
+              if (!isBuildingLocked && code && code !== 'All') {
+                setSelectedBuilding(code);
+              }
+              setActiveNav('Building');
+            }}
+          />
+          <AlertToastContainer
+                assignedBuilding={assignedBuilding}
+                onInspectAlert={(alert) => {
+                  const code = normalizeBuildingScope(
+                    alert.building_code || alert.building || ''
+                  );
+                  if (!isBuildingLocked && code && code !== 'All') {
+                    setSelectedBuilding(code);
+                  }
+                  setActiveNav('Building');
+                }}
+          />
         </main>
       </div>
     );
@@ -579,37 +631,6 @@ export default function App() {
         >
           <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/80 to-slate-900/65" />
           <div className="absolute inset-0 bg-sky-950/30 backdrop-blur-[1px]" />
-        </div>
-
-        <div className="relative z-10 flex items-start justify-between gap-4">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-12 sm:w-12 sm:h-14 border-2 border-white/90 flex flex-col items-center justify-center p-1 rounded-sm bg-slate-900/40 backdrop-blur-md shadow-lg">
-              <ShieldCheck className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
-              <div className="text-[6px] sm:text-[7px] font-black tracking-widest text-white uppercase mt-0.5">
-                IILM
-              </div>
-            </div>
-
-            <div>
-              <h1 className="text-xl sm:text-3xl font-serif tracking-wide text-white font-bold leading-tight drop-shadow-sm">
-                IILM
-              </h1>
-              <p className="text-[9px] sm:text-[10px] tracking-[0.25em] font-sans font-semibold text-slate-200 uppercase">
-                UNIVERSITY
-              </p>
-              <p className="text-[7px] sm:text-[8px] tracking-[0.2em] font-sans text-sky-200/90 uppercase">
-                GREATER NOIDA
-              </p>
-            </div>
-          </div>
-
-          <div className="text-right font-serif italic text-xs sm:text-base text-slate-200/90 leading-snug">
-            <p>People</p>
-            <p>Purpose</p>
-            <p className="underline decoration-sky-400/60 decoration-1 underline-offset-4">
-              Progress
-            </p>
-          </div>
         </div>
 
         <div className="relative z-10 my-auto py-6 sm:py-8 max-w-xl">
@@ -668,23 +689,10 @@ export default function App() {
             </div>
           </div>
         </div>
-
-        <div className="relative z-10 pt-4 border-t border-white/10 text-[10px] sm:text-xs tracking-wider text-slate-300 uppercase space-y-0.5">
-          <p className="font-semibold text-white">IILM UNIVERSITY, GREATER NOIDA</p>
-          <p className="text-slate-400 font-medium">
-            SCHOOL OF COMPUTER SCIENCE AND ENGINEERING
-          </p>
-        </div>
       </div>
 
       <div className="relative w-full lg:w-5/12 h-full flex flex-col justify-between p-6 sm:p-10 lg:p-12 bg-slate-100/70 overflow-y-auto">
         <div className="absolute -bottom-24 -right-24 w-96 h-96 rounded-full bg-gradient-to-tl from-sky-200/50 via-sky-100/30 to-transparent pointer-events-none" />
-
-        <nav className="flex justify-end space-x-6 sm:space-x-8 text-xs sm:text-sm font-medium text-slate-600 mb-6 sm:mb-8 z-10 shrink-0">
-          <a href="#home" className="hover:text-slate-900 transition-colors">Home</a>
-          <a href="#about" className="hover:text-slate-900 transition-colors">About</a>
-          <a href="#contact" className="hover:text-slate-900 transition-colors">Contact</a>
-        </nav>
 
         <div className="my-auto max-w-md w-full mx-auto bg-white rounded-2xl shadow-xl shadow-slate-200/60 p-6 sm:p-8 border border-slate-100 z-10">
           <div className="mb-6">
@@ -725,7 +733,10 @@ export default function App() {
             {!otpSent ? (
               <>
                 <div className="mb-5">
-                  <label htmlFor="email" className="block text-xs sm:text-sm font-medium text-slate-700 mb-2">
+                  <label
+                    htmlFor="email"
+                    className="block text-xs sm:text-sm font-medium text-slate-700 mb-2"
+                  >
                     University Email
                   </label>
                   <input
@@ -752,7 +763,10 @@ export default function App() {
             ) : (
               <>
                 <div className="mb-5">
-                  <label htmlFor="otp" className="block text-xs sm:text-sm font-medium text-slate-700 mb-2">
+                  <label
+                    htmlFor="otp"
+                    className="block text-xs sm:text-sm font-medium text-slate-700 mb-2"
+                  >
                     6-Digit Verification Code
                   </label>
                   <input
@@ -805,12 +819,6 @@ export default function App() {
               </>
             )}
           </form>
-
-          <div className="mt-8 pt-4 border-t border-slate-100 text-center text-[11px] sm:text-xs text-slate-500 space-y-0.5">
-            <p className="font-semibold text-slate-600">B.Tech Major Project 2026–27</p>
-            <p>School of Computer Science and Engineering</p>
-            <p>IILM University, Greater Noida</p>
-          </div>
         </div>
 
         <div className="mt-8 text-right z-10 shrink-0">

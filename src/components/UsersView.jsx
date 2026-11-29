@@ -15,6 +15,9 @@ import {
   RefreshCw,
   MailCheck,
   Building2,
+  Upload,
+  Download,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -73,6 +76,11 @@ export default function UsersView({
     status: 'Active',
   });
 
+  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  const [bulkPreviewRows, setBulkPreviewRows] = useState([]);
+  const [isBulkUploading, setIsBulkUploading] = useState(false);
+  const [bulkError, setBulkError] = useState('');
+
   const isAdmin = currentUserDesignation === 'Facility Administrator';
 
   useEffect(() => {
@@ -93,7 +101,7 @@ export default function UsersView({
 
   useEffect(() => {
     if (!notice) return;
-    const t = setTimeout(() => setNotice(''), 4500);
+    const t = setTimeout(() => setNotice(''), 5500);
     return () => clearTimeout(t);
   }, [notice]);
 
@@ -278,6 +286,152 @@ export default function UsersView({
     }
   };
 
+  const handleDownloadCsvTemplate = () => {
+    const csvContent = [
+      'full_name,email,post,designation,assigned_building',
+      'Dr. Amit Verma,amit.verma@iilm.edu,Head of Department,Energy Manager,ENG',
+      'Priya Singh,priya.singh@iilm.edu,Lab Coordinator,Operations Staff,SVH',
+      'Prof. Rohit Sharma,rohit.sharma@iilm.edu,Faculty Member,Read-only User,LAW',
+    ].join('\n');
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', 'campustwin_bulk_users_template.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleBulkCsvSelect = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setBulkError('');
+    try {
+      const text = await file.text();
+      const lines = text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+      if (lines.length < 2) {
+        throw new Error('CSV file must include a header row and at least one user row.');
+      }
+
+      const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
+      const emailIdx = headers.indexOf('email');
+      const nameIdx = headers.indexOf('full_name');
+      const postIdx = headers.indexOf('post');
+      const designationIdx = headers.indexOf('designation');
+      const buildingIdx = headers.indexOf('assigned_building');
+
+      if (emailIdx === -1) {
+        throw new Error('Missing required "email" column in CSV header.');
+      }
+
+      const validDesignations = Object.keys(DESIGNATION_PERMISSIONS);
+
+      const parsed = lines
+        .slice(1)
+        .map((line) => {
+          const cols = line.split(',').map((c) => c.trim());
+          const rawDesignation = designationIdx !== -1 ? cols[designationIdx] : '';
+          const designation = validDesignations.includes(rawDesignation)
+            ? rawDesignation
+            : 'Read-only User';
+          const email = (cols[emailIdx] || '').toLowerCase();
+          const fullName =
+            nameIdx !== -1 && cols[nameIdx]
+              ? cols[nameIdx]
+              : email.split('@')[0];
+          const post =
+            postIdx !== -1 && cols[postIdx] ? cols[postIdx] : designation;
+          const rawBldg =
+            buildingIdx !== -1 && cols[buildingIdx]
+              ? cols[buildingIdx].toUpperCase()
+              : 'ALL';
+          const assigned_building = ['SVH', 'ENG', 'LAW'].includes(rawBldg)
+            ? rawBldg
+            : 'All';
+
+          return {
+            full_name: fullName,
+            email,
+            post,
+            designation,
+            assigned_building,
+          };
+        })
+        .filter((row) => row.email && row.email.includes('@'));
+
+      if (parsed.length === 0) {
+        throw new Error('No valid email rows found in the CSV file.');
+      }
+
+      setBulkPreviewRows(parsed);
+    } catch (err) {
+      setBulkError(err.message || 'Could not parse CSV file.');
+      setBulkPreviewRows([]);
+    } finally {
+      event.target.value = '';
+    }
+  };
+
+  const handleConfirmBulkProvision = async () => {
+    if (bulkPreviewRows.length === 0) return;
+
+    setIsBulkUploading(true);
+    setBulkError('');
+
+    try {
+      const inviteClient = getInviteClient();
+      let successCount = 0;
+      const failedEmails = [];
+
+      for (const userRow of bulkPreviewRows) {
+        const { error } = await inviteClient.auth.signInWithOtp({
+          email: userRow.email,
+          options: {
+            shouldCreateUser: true,
+            data: {
+              full_name: userRow.full_name,
+              post: userRow.post,
+              designation: userRow.designation,
+              assigned_building: userRow.assigned_building,
+            },
+          },
+        });
+
+        if (error) {
+          failedEmails.push(`${userRow.email} (${error.message})`);
+        } else {
+          successCount += 1;
+        }
+      }
+
+      if (failedEmails.length > 0 && successCount === 0) {
+        throw new Error(`Failed to provision users: ${failedEmails[0]}`);
+      }
+
+      setIsBulkModalOpen(false);
+      setBulkPreviewRows([]);
+      await loadUsers();
+
+      setNotice(
+        failedEmails.length > 0
+          ? `Provisioned ${successCount} users (${failedEmails.length} skipped: ${failedEmails[0]}).`
+          : `Successfully provisioned ${successCount} users in bulk & sent verification OTPs!`
+      );
+    } catch (err) {
+      setBulkError(err.message || 'Bulk provisioning failed.');
+    } finally {
+      setIsBulkUploading(false);
+    }
+  };
+
   const totalUsers = usersList.length;
   const activeUsers = usersList.filter((u) => u.status === 'Active').length;
   const adminCount = usersList.filter((u) => u.designation === 'Facility Administrator').length;
@@ -324,7 +478,7 @@ export default function UsersView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 self-start sm:self-auto">
+        <div className="flex items-center gap-2.5 self-start sm:self-auto flex-wrap">
           <button
             onClick={loadUsers}
             className="p-2.5 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-slate-600 shadow-sm cursor-pointer"
@@ -334,13 +488,27 @@ export default function UsersView({
           </button>
 
           {isAdmin && (
-            <button
-              onClick={handleOpenAddModal}
-              className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition cursor-pointer shadow-sm shadow-blue-500/20"
-            >
-              <Plus className="w-4 h-4" />
-              Add &amp; invite user
-            </button>
+            <>
+              <button
+                onClick={() => {
+                  setBulkError('');
+                  setBulkPreviewRows([]);
+                  setIsBulkModalOpen(true);
+                }}
+                className="flex items-center gap-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition cursor-pointer shadow-sm"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-blue-600" />
+                Bulk CSV Upload
+              </button>
+
+              <button
+                onClick={handleOpenAddModal}
+                className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition cursor-pointer shadow-sm shadow-blue-500/20"
+              >
+                <Plus className="w-4 h-4" />
+                Add &amp; invite user
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -716,6 +884,121 @@ export default function UsersView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {isBulkModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-blue-600" />
+                  Bulk User Provisioning (CSV)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Upload a CSV to invite multiple staff members with roles and building scopes at once.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsBulkModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl p-3">
+              <div className="text-xs text-slate-600">
+                <span className="font-bold text-slate-800">CSV Columns:</span>{' '}
+                <code className="text-blue-600 font-semibold">
+                  full_name, email, post, designation, assigned_building
+                </code>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadCsvTemplate}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer shrink-0 ml-2"
+              >
+                <Download className="w-3.5 h-3.5 text-blue-600" />
+                Template
+              </button>
+            </div>
+
+            <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-6 bg-slate-50/60 hover:bg-blue-50/30 transition cursor-pointer">
+              <Upload className="w-6 h-6 text-blue-600 mb-2" />
+              <span className="text-xs font-bold text-slate-800">
+                Click to select .CSV file
+              </span>
+              <span className="text-[11px] text-slate-500 mt-1">
+                Preview all rows before sending verification OTPs
+              </span>
+              <input
+                type="file"
+                accept=".csv"
+                disabled={isBulkUploading}
+                onChange={handleBulkCsvSelect}
+                className="hidden"
+              />
+            </label>
+
+            {bulkError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                {bulkError}
+              </div>
+            )}
+
+            {bulkPreviewRows.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-slate-800">
+                  Preview ({bulkPreviewRows.length} users ready to provision):
+                </p>
+                <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
+                      <tr>
+                        <th className="py-2 px-3">Name</th>
+                        <th className="py-2 px-3">Email</th>
+                        <th className="py-2 px-3">Designation</th>
+                        <th className="py-2 px-3">Building</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {bulkPreviewRows.map((row, idx) => (
+                        <tr key={idx}>
+                          <td className="py-1.5 px-3">{row.full_name}</td>
+                          <td className="py-1.5 px-3 font-medium">{row.email}</td>
+                          <td className="py-1.5 px-3">{row.designation}</td>
+                          <td className="py-1.5 px-3">{row.assigned_building}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="pt-2 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setIsBulkModalOpen(false)}
+                disabled={isBulkUploading}
+                className="flex-1 py-2.5 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isBulkUploading || bulkPreviewRows.length === 0}
+                onClick={handleConfirmBulkProvision}
+                className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {isBulkUploading
+                  ? 'Provisioning Users...'
+                  : `Grant Access (${bulkPreviewRows.length})`}
+              </button>
+            </div>
           </div>
         </div>
       )}

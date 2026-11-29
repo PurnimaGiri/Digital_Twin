@@ -32,7 +32,7 @@ supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 def load_kaggle_datasets():
     """Load Kaggle UCI dataset and split into occupied (9-5) and unoccupied (5-9) pools."""
-    print("Kaggle se dataset download/load ho raha hai...")
+    print("loading Kaggle UCI dataset for occupancy simulation...")
     path = kagglehub.dataset_download("robmarkcole/occupancy-detection-data-set-uci")
 
     files = (
@@ -63,7 +63,7 @@ def initialize_room_pointers():
 
     room_pointers = {}
     for index, room in enumerate(rooms):
-        is_scheduled_class = (index % 4) != 0  # ~75% rooms active during 9-5
+        is_scheduled_class = (index % 4) != 0 
         room_pointers[room["id"]] = {
             "occ_idx": (index * 23) % len(OCC_DF),
             "unocc_idx": (index * 71) % len(UNOCC_DF),
@@ -77,7 +77,7 @@ def initialize_room_pointers():
 def build_room_reading(room_id: str, info: dict, target_ist: datetime, target_iso: str) -> dict:
     """Generate a single realistic Kaggle-backed telemetry reading for a given IST timestamp."""
     cap = info["capacity"]
-    is_weekday = target_ist.weekday() < 5  # Mon-Fri (Saturday/Sunday lighter or zero)
+    is_weekday = target_ist.weekday() < 5  
     is_campus_hours = (9 <= target_ist.hour < 17) and is_weekday
 
     if is_campus_hours and info["scheduled_class"]:
@@ -176,7 +176,7 @@ def run_kaggle_replay():
     # Ensure 7 days of historical 9-to-5 & 5-to-9 data exists for Analytics
     backfill_historical_data(room_pointers, days=7)
 
-    print("Live streaming shuru (9 AM - 5 PM Active | 5 PM - 9 AM Zero Occupancy)...")
+    print("Live streaming (9 AM - 5 PM Active | 5 PM - 9 AM Zero Occupancy)...")
     while True:
         now_utc = datetime.now(timezone.utc)
         now_ist = now_utc.astimezone(IST)
