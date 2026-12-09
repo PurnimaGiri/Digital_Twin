@@ -1,56 +1,54 @@
 # CampusTwin EnergyMind
 
-**Interactive 3D Spatial Digital Twin & Smart Campus Energy Management System**  
-*IILM University, Greater Noida*
+**Digital Twin of a University Campus for Occupancy-Aware Energy & Indoor Environmental Monitoring**
 
-CampusTwin EnergyMind is a cloud-native, role-based Digital Twin platform designed to monitor, analyze, and optimize room-level occupancy, electrical power consumption, and indoor air quality ($\text{CO}_2$, temperature, and humidity) across **91 rooms** spanning three academic buildings: **SVH**, **Engineering Block (ENG)**, and **Law Block (LAW)**.
+> **Live Demo Access (Recruiter & Guest Preview)**  
+> No OTP or signup required. Use the **Auto-fill** button on the login screen or enter the credentials below:
+> - **Demo Email:** `demo@campustwin.io`
+> - **Password:** `DemoCampus@2026`
+>
+> *Note: The demo sandbox runs in **Protected Preview Mode** with full access to the 3D Campus Twin, live telemetry, alerts, analytics, and reports, while user account creation/modification is locked to preserve data integrity.*
+
+---
+
+## Overview
+
+**CampusTwin EnergyMind** is a real-time, occupancy-aware smart campus digital twin platform originally piloted for **IILM University, Greater Noida** (covering **SVH**, **Engineering Block**, and **Law Block**). It bridges live IoT/room occupancy telemetry with energy consumption, indoor environmental quality (temperature, CO₂, lighting/HVAC loads), automated anomaly alerts, and actionable sustainability recommendations.
 
 ---
 
 ## Key Features
 
-* **3-Level Interactive 3D Digital Twin (`Three.js` / `@react-three/fiber`):**
-  * **Campus Exterior View:** Real-time architectural overview of SVH, Engineering, and Law blocks with color-coded telemetry layers (Occupancy, Energy Load, Indoor Climate, and Active Alerts).
-  * **Exploded 3D Floors View:** Double-click any building to inspect stacked floor slabs with live headcount badges and alert indicators.
-  * **3D Classroom Cutaway View:** Drill down into individual floors to view room-by-room 3D layouts, live occupant indicators, and status-coded floor tiles.
-* **Occupancy-Correlated Wastage Detection:** Cross-checks live electrical load ($\text{kW}$) against room occupancy to detect **Idle Energy Waste** (HVAC/lighting running in empty classrooms) and unhealthy $\text{CO}_2$ buildup ($> 1200\text{ ppm}$).
-* **Real-Time Alert Popups (`Supabase Realtime`):** Instant WebSocket-driven toast notifications in the bottom-right corner whenever critical $\text{CO}_2$ or energy thresholds are breached, complete with one-click 3D room inspection.
-* **Working Hours vs. After-Hours Analytics:** Compares 9 AM – 5 PM operational demand against after-hours standby consumption and identifies peak/underutilized rooms.
-* **Role-Based Access Control & Building Scoping:** Passwordless Email OTP authentication restricting users by operational role (*Facility Administrator*, *Energy Manager*, *Operations Staff*, *Read-Only*) and assigned campus block.
-* **Instant Audit Reporting (`jsPDF`):** One-click export of daily, weekly, or monthly energy and environmental audit reports in **PDF** and **CSV** formats.
+- **Interactive 3D Campus & Building Digital Twin (`BuildingView`)**
+  - Explore campus buildings, floors, and individual rooms in real time.
+  - Inspect room-level occupancy counts, active equipment loads, indoor temperature, and energy intensity.
+- **Executive Energy Dashboard (`EnergyMindDashboard`)**
+  - Live campus-wide kW demand, daily energy consumption (kWh), occupancy utilization, carbon footprint metrics, and building-wise comparisons.
+- **Real-Time Anomaly & Threshold Alerts (`AlertsView` + Live Toasts)**
+  - Instant detection of unoccupied HVAC/lighting wastage, peak load spikes, and environmental threshold breaches with real-time toast notifications and one-click 3D room inspection.
+- **AI-Driven Sustainability Recommendations (`RecommendationsView`)**
+  - Prioritized energy-saving actions with estimated kWh, cost (₹), and CO₂ reduction impact.
+- **Deep Energy & Occupancy Analytics (`AnalyticsView`)**
+  - Time-series trends, peak-hour load profiling, and occupancy-vs-energy correlation across campus blocks.
+- **Audit-Ready Sustainability Reports (`ReportsView`)**
+  - Exportable energy, occupancy, and compliance summaries for campus administrators and energy auditors.
+- **Role-Based Access Control (`UsersView` & `SettingsView`)**
+  - Granular permissions across four roles (**Facility Administrator**, **Energy Manager**, **Operations Staff**, and **Read-only User**) with building-level scope isolation (`All`, `SVH`, `ENG`, `LAW`).
 
 ---
 
 ## Tech Stack
 
-| Layer | Technologies |
-| :--- | :--- |
-| **Frontend** | React, Vite, Tailwind CSS, Lucide Icons |
-| **3D Visualization** | Three.js, `@react-three/fiber`, `@react-three/drei` |
-| **Backend & Database** | Supabase (PostgreSQL, Realtime WebSockets, RPCs, Row-Level Security) |
-| **Authentication** | Supabase Passwordless Email OTP |
-| **Reporting** | `jsPDF` (PDF Audit Exports), CSV Generator |
+- **Frontend:** React, Vite, Tailwind CSS, Lucide Icons
+- **3D Visualization:** Three.js / React Three Fiber
+- **Backend & Realtime Database:** Supabase (PostgreSQL, Realtime Subscriptions, Row-Level Security, RPC Functions)
+- **Authentication:** Supabase Auth (Password-based Demo Sandbox & Role-Mapped Profiles)
 
 ---
 
-## System Architecture
+## Getting Started (Local Development)
 
-```text
-[IoT Sensors / Telemetry Simulator]
-               │
-               ▼
-   [Supabase PostgreSQL DB] ◄────► [Supabase Auth (IILM Email OTP)]
-   (buildings, floors, rooms,
-    telemetry_readings, alerts)
-               │
-     ┌─────────┴─────────┐
-     ▼                   ▼
-[REST / RPC Queries]  [Realtime WebSockets]
-     │                   │
-     └─────────┬─────────┘
-               ▼
-[React + Three.js Digital Twin Frontend]
-  ├── 3D Campus / Exploded Floors / 3D Classrooms
-  ├── Live Alert Toast Popups
-  ├── Occupancy vs. Power Analytics
-  └── PDF / CSV Audit Report Generator
+### 1. Clone the Repository
+```bash
+git clone [https://github.com/](https://github.com/)<your-username>/<your-repo-name>.git
+cd <your-repo-name>
