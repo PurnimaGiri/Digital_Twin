@@ -14,7 +14,6 @@ import {
   Leaf,
   Users,
   ShieldCheck,
-  RefreshCw,
   LayoutDashboard,
   Bell,
   Lightbulb,
@@ -79,13 +78,10 @@ function normalizeBuildingScope(rawScope) {
 
 export default function App() {
   const [email, setEmail] = useState('');
-  const [otp, setOtp] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
+  const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [isResending, setIsResending] = useState(false);
   const [loginSuccess, setLoginSuccess] = useState(false);
   const [formMessage, setFormMessage] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
 
   const [currentUser, setCurrentUser] = useState(null);
   const [currentProfile, setCurrentProfile] = useState(null);
@@ -139,7 +135,7 @@ export default function App() {
         await supabase.auth.signOut();
         setCurrentUser(null);
         setCurrentProfile(null);
-        setFormMessage('No authorized university profile found for this email.');
+        setFormMessage('No authorized profile found for this demo account.');
         return false;
       }
 
@@ -186,6 +182,7 @@ export default function App() {
         const {
           data: { session },
         } = await supabase.auth.getSession();
+
         if (session?.user && isMounted) {
           await validateUserProfile(session.user);
         }
@@ -204,8 +201,7 @@ export default function App() {
       if (event === 'SIGNED_OUT') {
         setCurrentUser(null);
         setCurrentProfile(null);
-        setOtpSent(false);
-        setOtp('');
+        setPassword('');
         setActiveNav('Dashboard');
         sessionStorage.removeItem('campustwin_active_nav');
       } else if (session?.user) {
@@ -272,104 +268,37 @@ export default function App() {
     }
   }, [currentProfile, allowedNavItems, activeNav]);
 
-  const handleSendOtp = async (e) => {
+  const handlePasswordLogin = async (e) => {
     e.preventDefault();
     setFormMessage('');
-    setSuccessMessage('');
     setIsLoading(true);
     setLoginSuccess(false);
 
-    try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email: email.trim().toLowerCase(),
-        options: {
-          shouldCreateUser: false,
-        },
-      });
-
-      if (error) {
-        setFormMessage(
-          error.message.includes('Signups not allowed')
-            ? 'Email not registered. Ask your Facility Administrator to provision your account.'
-            : error.message || 'Could not send the verification code.'
-        );
-        return;
-      }
-
-      setOtpSent(true);
-      setOtp('');
-    } catch (error) {
-      setFormMessage(error.message || 'Could not send the verification code.');
-    } finally {
+    const cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail !== 'demo@campustwin.io') {
+      setFormMessage('Demo access only. Please sign in using demo@campustwin.io.');
       setIsLoading(false);
+      return;
     }
-  };
-
-  const handleResendOtp = async () => {
-    setFormMessage('');
-    setSuccessMessage('');
-    setIsResending(true);
 
     try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email: email.trim().toLowerCase(),
-        options: {
-          shouldCreateUser: false,
-        },
-      });
-
-      if (error) {
-        setFormMessage(error.message || 'Could not resend the code. Please try again later.');
-        return;
-      }
-
-      setOtp('');
-      setSuccessMessage('A new 6-digit verification code has been sent via Brevo.');
-    } catch (error) {
-      setFormMessage(error.message || 'Could not resend the verification code.');
-    } finally {
-      setIsResending(false);
-    }
-  };
-  const handleVerifyOtp = async (e) => {
-    e.preventDefault();
-    setFormMessage('');
-    setSuccessMessage('');
-    setIsLoading(true);
-
-    try {
-      const cleanEmail = email.trim().toLowerCase();
-      const cleanOtp = otp.trim();
-
-      let authResult = await supabase.auth.verifyOtp({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
-        token: cleanOtp,
-        type: 'email',
+        password,
       });
 
-      if (authResult.error) {
-        const signupVerify = await supabase.auth.verifyOtp({
-          email: cleanEmail,
-          token: cleanOtp,
-          type: 'signup',
-        });
-        if (!signupVerify.error) {
-          authResult = signupVerify;
-        }
-      }
-
-      if (authResult.error || !authResult.data?.user) {
-        setFormMessage('The verification code is invalid or expired. Please try again.');
+      if (error || !data?.user) {
+        setFormMessage(error?.message || 'Invalid demo password.');
         return;
       }
 
-      const isValidated = await validateUserProfile(authResult.data.user);
+      const isValidated = await validateUserProfile(data.user);
       if (isValidated) {
         setLoginSuccess(true);
         setActiveNav('Dashboard');
       }
     } catch (error) {
-      setFormMessage(error.message || 'Could not verify the code.');
+      setFormMessage(error.message || 'Could not sign in.');
     } finally {
       setIsLoading(false);
     }
@@ -379,11 +308,9 @@ export default function App() {
     await supabase.auth.signOut();
     setCurrentUser(null);
     setCurrentProfile(null);
-    setOtpSent(false);
-    setOtp('');
+    setPassword('');
     setEmail('');
     setFormMessage('');
-    setSuccessMessage('');
     setActiveNav('Dashboard');
     sessionStorage.removeItem('campustwin_active_nav');
   };
@@ -565,6 +492,7 @@ export default function App() {
           {activeNav === 'Users' && (
             <UsersView
               userName={userName}
+              userEmail={currentUser.email || ''}
               currentUserDesignation={userDesignation}
               setActiveNav={setActiveNav}
             />
@@ -601,18 +529,6 @@ export default function App() {
               }
               setActiveNav('Building');
             }}
-          />
-          <AlertToastContainer
-                assignedBuilding={assignedBuilding}
-                onInspectAlert={(alert) => {
-                  const code = normalizeBuildingScope(
-                    alert.building_code || alert.building || ''
-                  );
-                  if (!isBuildingLocked && code && code !== 'All') {
-                    setSelectedBuilding(code);
-                  }
-                  setActiveNav('Building');
-                }}
           />
         </main>
       </div>
@@ -697,25 +613,17 @@ export default function App() {
         <div className="my-auto max-w-md w-full mx-auto bg-white rounded-2xl shadow-xl shadow-slate-200/60 p-6 sm:p-8 border border-slate-100 z-10">
           <div className="mb-6">
             <h2 className="text-xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-              {otpSent ? 'Verify your email' : 'Welcome Back'}
+              Welcome Back
             </h2>
             <p className="text-slate-500 text-xs sm:text-sm mt-1">
-              {otpSent
-                ? `Enter the 6-digit code sent to ${email.trim()}`
-                : 'Sign in with your verified IILM University email'}
+              Sign in with the CampusTwin demo account
             </p>
           </div>
 
           {loginSuccess && (
             <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm rounded-lg flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
-              <span>Sign in successful! Your account is verified.</span>
-            </div>
-          )}
-
-          {successMessage && (
-            <div className="mb-4 p-3 bg-sky-50 border border-sky-200 text-sky-800 text-xs sm:text-sm rounded-lg">
-              {successMessage}
+              <span>Sign in successful! Redirecting to dashboard...</span>
             </div>
           )}
 
@@ -729,96 +637,77 @@ export default function App() {
             </div>
           )}
 
-          <form onSubmit={otpSent ? handleVerifyOtp : handleSendOtp}>
-            {!otpSent ? (
-              <>
-                <div className="mb-5">
-                  <label
-                    htmlFor="email"
-                    className="block text-xs sm:text-sm font-medium text-slate-700 mb-2"
-                  >
-                    University Email
-                  </label>
-                  <input
-                    id="email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@iilm.edu"
-                    autoComplete="email"
-                    required
-                    className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
-                  />
-                </div>
+          <form onSubmit={handlePasswordLogin}>
+            <div className="mb-4">
+              <label
+                htmlFor="email"
+                className="block text-xs sm:text-sm font-medium text-slate-700 mb-2"
+              >
+                Demo Email
+              </label>
+              <input
+                id="email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="demo@campustwin.io"
+                autoComplete="email"
+                required
+                className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
+              />
+            </div>
 
-                <button
-                  type="submit"
-                  disabled={isLoading || !email.trim()}
-                  className="w-full rounded-lg bg-slate-900 px-4 py-3 font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-                >
-                  {isLoading ? 'Sending OTP...' : 'Send Verification OTP'}
-                  {!isLoading && <ArrowRight className="inline ml-2 h-4 w-4" />}
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="mb-5">
-                  <label
-                    htmlFor="otp"
-                    className="block text-xs sm:text-sm font-medium text-slate-700 mb-2"
-                  >
-                    6-Digit Verification Code
-                  </label>
-                  <input
-                    id="otp"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    value={otp}
-                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="••••••"
-                    required
-                    className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm tracking-widest outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-100 font-mono text-center text-lg"
-                  />
-                </div>
+            <div className="mb-6">
+              <label
+                htmlFor="password"
+                className="block text-xs sm:text-sm font-medium text-slate-700 mb-2"
+              >
+                Password
+              </label>
+              <input
+                id="password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                autoComplete="current-password"
+                required
+                className="w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
+              />
+            </div>
 
-                <button
-                  type="submit"
-                  disabled={isLoading || isResending || otp.length !== 6}
-                  className="w-full rounded-lg bg-slate-900 px-4 py-3 font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-                >
-                  {isLoading ? 'Verifying...' : 'Verify OTP & Sign In'}
-                </button>
-
-                <div className="mt-3 flex flex-col sm:flex-row gap-2">
-                  <button
-                    type="button"
-                    onClick={handleResendOtp}
-                    disabled={isLoading || isResending}
-                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isResending ? 'animate-spin' : ''}`} />
-                    {isResending ? 'Sending...' : 'Resend OTP'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOtpSent(false);
-                      setOtp('');
-                      setFormMessage('');
-                      setSuccessMessage('');
-                    }}
-                    disabled={isLoading || isResending}
-                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
-                  >
-                    Back to email
-                  </button>
-                </div>
-              </>
-            )}
+            <button
+              type="submit"
+              disabled={isLoading || !email.trim() || !password}
+              className="w-full rounded-lg bg-slate-900 px-4 py-3 font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+            >
+              {isLoading ? 'Signing in...' : 'Sign In'}
+              {!isLoading && <ArrowRight className="inline ml-2 h-4 w-4" />}
+            </button>
           </form>
+
+          <div className="mt-5 rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-600">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="font-semibold text-slate-800">Recruiter Demo Credentials</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setEmail('demo@campustwin.io');
+                  setPassword('DemoCampus@2026');
+                  setFormMessage('');
+                }}
+                className="text-[11px] font-semibold text-sky-600 hover:text-sky-700 underline cursor-pointer"
+              >
+                Auto-fill
+              </button>
+            </div>
+            <p className="font-mono text-[11px] text-slate-700">
+              Email: <span className="select-all font-semibold">demo@campustwin.io</span>
+            </p>
+            <p className="font-mono text-[11px] text-slate-700 mt-0.5">
+              Password: <span className="select-all font-semibold">DemoCampus@2026</span>
+            </p>
+          </div>
         </div>
 
         <div className="mt-8 text-right z-10 shrink-0">

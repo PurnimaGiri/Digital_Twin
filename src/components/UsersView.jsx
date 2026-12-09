@@ -18,6 +18,7 @@ import {
   Upload,
   Download,
   FileSpreadsheet,
+  Lock,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -52,6 +53,7 @@ const DESIGNATION_PERMISSIONS = {
 
 export default function UsersView({
   userName = 'Admin',
+  userEmail = '',
   currentUserDesignation = 'Facility Administrator',
   setActiveNav,
 }) {
@@ -81,7 +83,8 @@ export default function UsersView({
   const [isBulkUploading, setIsBulkUploading] = useState(false);
   const [bulkError, setBulkError] = useState('');
 
-  const isAdmin = currentUserDesignation === 'Facility Administrator';
+  const isDemoAccount = userEmail.trim().toLowerCase() === 'demo@campustwin.io';
+  const canManageUsers = currentUserDesignation === 'Facility Administrator' && !isDemoAccount;
 
   useEffect(() => {
     const updateClock = () => {
@@ -174,6 +177,10 @@ export default function UsersView({
   });
 
   const handleOpenAddModal = () => {
+    if (isDemoAccount) {
+      setErrorMessage('Demo Preview Mode: Adding new users is disabled.');
+      return;
+    }
     setEditingUser(null);
     setErrorMessage('');
     setFormData({
@@ -188,6 +195,10 @@ export default function UsersView({
   };
 
   const handleOpenEditModal = (user) => {
+    if (isDemoAccount) {
+      setErrorMessage('Demo Preview Mode: Editing user roles is disabled.');
+      return;
+    }
     setEditingUser(user);
     setErrorMessage('');
     setFormData({
@@ -201,18 +212,22 @@ export default function UsersView({
     setIsModalOpen(true);
   };
 
-  const handleResendVerification = async (userEmail) => {
+  const handleResendVerification = async (targetEmail) => {
+    if (isDemoAccount) {
+      setErrorMessage('Demo Preview Mode: Sending verification emails is disabled.');
+      return;
+    }
     try {
       setErrorMessage('');
       const inviteClient = getInviteClient();
       const { error } = await inviteClient.auth.signInWithOtp({
-        email: userEmail.trim(),
+        email: targetEmail.trim(),
         options: {
           shouldCreateUser: false,
         },
       });
       if (error) throw error;
-      setNotice(`6-digit Brevo OTP resent to ${userEmail}.`);
+      setNotice(`6-digit Brevo OTP resent to ${targetEmail}.`);
     } catch (err) {
       console.error('Resend verification error:', err);
       setErrorMessage(err.message || 'Could not resend OTP email.');
@@ -221,6 +236,10 @@ export default function UsersView({
 
   const handleSaveUser = async (e) => {
     e.preventDefault();
+    if (isDemoAccount) {
+      setErrorMessage('Demo Preview Mode: User modifications are disabled.');
+      return;
+    }
     try {
       setIsSaving(true);
       setErrorMessage('');
@@ -270,6 +289,10 @@ export default function UsersView({
   };
 
   const handleDeleteUser = async (user) => {
+    if (isDemoAccount) {
+      setErrorMessage('Demo Preview Mode: Removing users is disabled.');
+      return;
+    }
     if (!window.confirm(`Remove ${user.full_name} (${user.email}) from CampusTwin?`)) {
       return;
     }
@@ -342,11 +365,11 @@ export default function UsersView({
           const designation = validDesignations.includes(rawDesignation)
             ? rawDesignation
             : 'Read-only User';
-          const email = (cols[emailIdx] || '').toLowerCase();
+          const rowEmail = (cols[emailIdx] || '').toLowerCase();
           const fullName =
             nameIdx !== -1 && cols[nameIdx]
               ? cols[nameIdx]
-              : email.split('@')[0];
+              : rowEmail.split('@')[0];
           const post =
             postIdx !== -1 && cols[postIdx] ? cols[postIdx] : designation;
           const rawBldg =
@@ -359,7 +382,7 @@ export default function UsersView({
 
           return {
             full_name: fullName,
-            email,
+            email: rowEmail,
             post,
             designation,
             assigned_building,
@@ -381,6 +404,10 @@ export default function UsersView({
   };
 
   const handleConfirmBulkProvision = async () => {
+    if (isDemoAccount) {
+      setBulkError('Demo Preview Mode: Bulk user provisioning is disabled.');
+      return;
+    }
     if (bulkPreviewRows.length === 0) return;
 
     setIsBulkUploading(true);
@@ -465,6 +492,16 @@ export default function UsersView({
         </div>
       </div>
 
+      {isDemoAccount && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800 flex items-center gap-2.5">
+          <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>
+            <strong>Demo Preview Mode:</strong> You can inspect user roles and building scopes,
+            but adding, editing, or deleting accounts is disabled.
+          </span>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-[10px] sm:text-xs font-bold tracking-wider text-blue-600 uppercase mb-1">
@@ -487,7 +524,7 @@ export default function UsersView({
             <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : ''}`} />
           </button>
 
-          {isAdmin && (
+          {canManageUsers && (
             <>
               <button
                 onClick={() => {
@@ -712,7 +749,7 @@ export default function UsersView({
                       </td>
 
                       <td className="py-4 px-6 text-right">
-                        {isAdmin ? (
+                        {canManageUsers ? (
                           <div className="flex items-center justify-end gap-3">
                             {user.status === 'Pending' && (
                               <button
@@ -749,7 +786,7 @@ export default function UsersView({
         </div>
       </div>
 
-      {isModalOpen && (
+      {isModalOpen && canManageUsers && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
@@ -888,7 +925,7 @@ export default function UsersView({
         </div>
       )}
 
-      {isBulkModalOpen && (
+      {isBulkModalOpen && canManageUsers && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
