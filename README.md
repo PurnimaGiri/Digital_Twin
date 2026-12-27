@@ -1,51 +1,58 @@
-# CampusTwin EnergyMind
-live link : https://digital-twin-gold-eight.vercel.app/
+# CampusTwin / EnergyMind
 
-**Digital Twin of a University Campus for Occupancy-Aware Energy & Indoor Environmental Monitoring**
+A multi-tenant smart campus digital twin and energy monitoring dashboard. Track real-time KPIs across buildings, floors, and rooms—including estimated energy usage, power load, occupancy, temperature, alerts, and actionable recommendations.
 
-> **Live Demo Access (Recruiter & Guest Preview)**  
-> No OTP or signup required. Use the **Auto-fill** button on the login screen or enter the credentials below:
-> - **Demo Email:** `demo@campustwin.io`
-> - **Password:** `DemoCampus@2026`
->
-> *Note: The demo sandbox runs in **Protected Preview Mode** with full access to the 3D Campus Twin, live telemetry, alerts, analytics, and reports, while user account creation/modification is locked to preserve data integrity.*
+## Features
 
----
-
-## Overview
-
-**CampusTwin EnergyMind** is a real-time, occupancy-aware smart campus digital twin platform originally piloted for **IILM University, Greater Noida** (covering **SVH**, **Engineering Block**, and **Law Block**). It bridges live IoT/room occupancy telemetry with energy consumption, indoor environmental quality (temperature, CO₂, lighting/HVAC loads), automated anomaly alerts, and actionable sustainability recommendations.
-
----
-
-## Key Features
-
-- **Interactive 3D Campus & Building Digital Twin (`BuildingView`)**
-  - Explore campus buildings, floors, and individual rooms in real time.
-  - Inspect room-level occupancy counts, active equipment loads, indoor temperature, and energy intensity.
-- **Executive Energy Dashboard (`EnergyMindDashboard`)**
-  - Live campus-wide kW demand, daily energy consumption (kWh), occupancy utilization, carbon footprint metrics, and building-wise comparisons.
-- **Real-Time Anomaly & Threshold Alerts (`AlertsView` + Live Toasts)**
-  - Instant detection of unoccupied HVAC/lighting wastage, peak load spikes, and environmental threshold breaches with real-time toast notifications and one-click 3D room inspection.
-- **AI-Driven Sustainability Recommendations (`RecommendationsView`)**
-  - Prioritized energy-saving actions with estimated kWh, cost (₹), and CO₂ reduction impact.
-- **Deep Energy & Occupancy Analytics (`AnalyticsView`)**
-  - Time-series trends, peak-hour load profiling, and occupancy-vs-energy correlation across campus blocks.
-- **Audit-Ready Sustainability Reports (`ReportsView`)**
-  - Exportable energy, occupancy, and compliance summaries for campus administrators and energy auditors.
-- **Role-Based Access Control (`UsersView` & `SettingsView`)**
-  - Granular permissions across four roles (**Facility Administrator**, **Energy Manager**, **Operations Staff**, and **Read-only User**) with building-level scope isolation (`All`, `SVH`, `ENG`, `LAW`).
-
----
+- **Multi-Tenant Architecture:** Strict organization-level data isolation scoped by `organization_id` across all campus resources.
+- **Role-Based Access & Invitations:** Admins can invite new campus users (Operations Staff, Lab Coordinators, Faculty, etc.) via email invite links that automatically inherit the inviter's `organization_id`.
+- **Live Campus Overview:** Building-wise telemetry breakdown showing estimated energy (kWh), average power load (kW), occupancy, active alerts, average temperature, and reporting coverage.
+- **Alerts & Recommendations:** Real-time anomaly detection (e.g., idle power waste) and energy-saving recommendations scoped per campus.
+- **Dynamic Organization Branding:** Displays the authenticated user's organization/campus name dynamically from the database (with `"YOUR CAMPUS"` as a fallback).
 
 ## Tech Stack
 
-- **Frontend:** React, Vite, Tailwind CSS, Lucide Icons
-- **3D Visualization:** Three.js / React Three Fiber
-- **Backend & Realtime Database:** Supabase (PostgreSQL, Realtime Subscriptions, Row-Level Security, RPC Functions)
-- **Authentication:** Supabase Auth (Password-based Demo Sandbox & Role-Mapped Profiles)
+- **Frontend:** React (Vite)
+- **Backend & Auth:** Supabase (PostgreSQL, Auth, Row-Level Security)
+- **Deployment:** Vercel
 
----
+## Architecture
 
+### 1. Multi-Tenant Data Model & RLS
+All core tables are scoped by `organization_id`:
+- `organizations` – Campus/organization metadata.
+- `user_profiles` – User metadata (`full_name`, `email`, `post`, `designation`, `assigned_building`, `status`, `last_login_at`, `organization_id`).
+- `buildings`, `floors`, `rooms` – Physical campus hierarchy.
+- `alerts`, `recommendations` – Operational anomalies and suggestions.
 
+**Row-Level Security (RLS):**
+- Uses the helper function `public.campustwin_current_user_organization_id()` to resolve the current authenticated user's `organization_id` from `public.user_profiles`.
+- Authenticated org members (including non-admin staff) have `SELECT` access strictly limited to rows matching their `organization_id` on `organizations`, `buildings`, `floors`, `rooms`, `alerts`, and `recommendations`.
 
+### 2. User Invitation & Auth Sync Flow
+1. **Admin Invite:** From `UsersView.jsx`, an admin invites a user (single or bulk). The currently logged-in admin's `organization_id` is passed in the invite metadata.
+2. **Automatic Profile Sync:** The PostgreSQL trigger function `public.handle_auth_user_sync()` on `auth.users` automatically inserts/updates the row in `public.user_profiles`, propagating `organization_id` from `raw_user_meta_data->>'organization_id'`.
+3. **Password Setup:** Invited users click the email link to land on `/set-password` and set their password before being routed to the main dashboard.
+
+## Telemetry: Simulated vs. Production
+
+- **Current (Development/Demo):** Telemetry readings (energy, power load, occupancy, temperature) and alerts are simulated to populate the dashboard.
+- **Production IoT Integration:**
+  1. **Data Sources:** Existing BMS/HVAC systems (via BACnet/Modbus/SNMP), Wi-Fi controller APIs (for access-point occupancy counts), or LoRaWAN/Zigbee room sensors and smart energy meters.
+  2. **Edge Gateway:** Aggregates and batches sensor readings every 1–5 minutes and sends JSON payloads over HTTPS (or via MQTT).
+  3. **Ingestion API:** A Supabase Edge Function validates a campus-specific API key/device token mapped to `organization_id`, then inserts readings into telemetry tables and evaluates alert thresholds.
+  4. **Dashboard:** Fetches live, org-scoped metrics directly from Supabase.
+
+## Getting Started
+
+### Prerequisites
+- Node.js (v18+)
+- A Supabase project
+
+### Local Setup
+
+1. Clone the repository and install dependencies:
+   ```bash
+   git clone <https://github.com/PurnimaGiri/Digital_Twin>
+   cd <Digital_Twin>
+   npm install
