@@ -36,7 +36,12 @@ export default function EnergyMindDashboard({
   setSelectedBuilding,
   assignedBuilding = 'All',
 }) {
-  const { organizationLabel, organizationId, campusRevision } = useAuth();
+  const { organization, organizationLabel, organizationId, campusRevision } = useAuth();
+  const campusName =
+    organization?.name ||
+    organization?.org_name ||
+    organization?.organization_name ||
+    'YOUR CAMPUS';
   const [timeRange, setTimeRange] = useState('Last 24 hours');
   const timeRangeRef = useRef('Last 24 hours');
   const [currentTime, setCurrentTime] = useState('');
@@ -549,7 +554,7 @@ export default function EnergyMindDashboard({
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
           <div>
             <p className="text-[10px] sm:text-xs font-bold tracking-wider text-blue-600 uppercase mb-1">
-              {organizationLabel}
+              {campusName}
             </p>
             <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
               Campus Overview
