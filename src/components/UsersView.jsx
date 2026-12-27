@@ -253,7 +253,7 @@ export default function UsersView({
         },
       });
       if (error) throw error;
-      setNotice(`6-digit Brevo OTP resent to ${targetEmail}.`);
+      setNotice(`Invite link sent! Ask the user to check their email to set their password.`);
     } catch (err) {
       console.error('Resend verification error:', err);
       setErrorMessage(err.message || 'Could not resend OTP email.');
@@ -300,9 +300,7 @@ export default function UsersView({
 
         if (error) throw error;
 
-        setNotice(
-          `6-digit Brevo verification OTP sent to ${formData.email}. User is ready to sign in.`
-        );
+        setNotice('Invite link sent! Ask the user to check their email to set their password.');
       }
 
       setIsModalOpen(false);
@@ -947,7 +945,7 @@ export default function UsersView({
                     ? 'Processing...'
                     : editingUser
                     ? 'Save Post & Role'
-                    : 'Send Verification OTP'}
+                    : 'Send Invite Link'}
                 </button>
               </div>
             </form>
