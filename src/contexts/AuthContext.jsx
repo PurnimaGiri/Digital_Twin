@@ -4,11 +4,22 @@ import { normalizeBuildingScope } from '../config/navigation';
 
 const AuthContext = createContext(null);
 
+function isPasswordSetupUrl() {
+  const hash = window.location.hash.toLowerCase();
+  return (
+    window.location.pathname === '/set-password' ||
+    hash.includes('type=invite') ||
+    hash.includes('type=recovery') ||
+    hash.includes('access_token')
+  );
+}
+
 export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [currentProfile, setCurrentProfile] = useState(null);
   const [organization, setOrganization] = useState(null);
   const [campusRevision, setCampusRevision] = useState(0);
+  const [passwordSetupRequired, setPasswordSetupRequired] = useState(isPasswordSetupUrl);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [isCheckingSession, setIsCheckingSession] = useState(true);
   const [authError, setAuthError] = useState('');
@@ -30,6 +41,10 @@ export function AuthProvider({ children }) {
 
   const refreshCampus = useCallback(() => {
     setCampusRevision((revision) => revision + 1);
+  }, []);
+
+  const completePasswordSetup = useCallback(() => {
+    setPasswordSetupRequired(false);
   }, []);
 
   const validateUserProfile = useCallback(async (user) => {
@@ -155,11 +170,14 @@ export function AuthProvider({ children }) {
           setCurrentProfile(null);
           setOrganization(null);
           setCampusRevision(0);
+          setPasswordSetupRequired(false);
           setNeedsOnboarding(false);
           sessionStorage.removeItem('campustwin_active_nav');
         } else if (session?.user && event === 'SIGNED_IN') {
+          if (isPasswordSetupUrl()) setPasswordSetupRequired(true);
           await validateUserProfile(session.user);
         } else if (session?.user && event === 'PASSWORD_RECOVERY') {
+          setPasswordSetupRequired(true);
           window.history.replaceState({}, '', '/set-password');
           window.dispatchEvent(new PopStateEvent('popstate'));
           setTimeout(() => {
@@ -181,6 +199,7 @@ export function AuthProvider({ children }) {
     setCurrentProfile(null);
     setOrganization(null);
     setCampusRevision(0);
+    setPasswordSetupRequired(false);
     setNeedsOnboarding(false);
     setAuthError('');
     sessionStorage.removeItem('campustwin_active_nav');
@@ -192,6 +211,8 @@ export function AuthProvider({ children }) {
     organization,
     campusRevision,
     refreshCampus,
+    passwordSetupRequired,
+    completePasswordSetup,
     organizationLabel: [
       organization?.name ||
         organization?.org_name ||

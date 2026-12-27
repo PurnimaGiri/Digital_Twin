@@ -10,7 +10,7 @@ function getAuthLinkError() {
 }
 
 export default function SetPasswordPage() {
-  const { validateUserProfile } = useAuth();
+  const { validateUserProfile, completePasswordSetup } = useAuth();
   const initialLinkError = getAuthLinkError();
   const [hasSession, setHasSession] = useState(false);
   const [isCheckingSession, setIsCheckingSession] = useState(!initialLinkError);
@@ -70,6 +70,7 @@ export default function SetPasswordPage() {
       const { data, error } = await supabase.auth.updateUser({ password });
       if (error) throw error;
 
+      completePasswordSetup();
       setSuccessMessage('Password saved. Taking you to your campus dashboard…');
       if (data.user) await validateUserProfile(data.user);
       window.setTimeout(() => {

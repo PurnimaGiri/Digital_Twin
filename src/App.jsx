@@ -17,6 +17,7 @@ function AppRouter() {
     needsOnboarding,
     setNeedsOnboarding,
     isCheckingSession,
+    passwordSetupRequired,
     signOut,
   } = useAuth();
 
@@ -46,6 +47,7 @@ function AppRouter() {
 
   const authLinkHash = location.hash.toLowerCase();
   const isPasswordSetupRoute =
+    passwordSetupRequired ||
     location.pathname === '/set-password' ||
     authLinkHash.includes('type=invite') ||
     authLinkHash.includes('type=recovery') ||

@@ -59,7 +59,11 @@ export default function UsersView({
   setActiveNav,
   organizationId,
 }) {
-  const { organizationLabel } = useAuth();
+  const {
+    organizationLabel,
+    organizationId: authOrganizationId,
+  } = useAuth();
+  const invitedOrganizationId = authOrganizationId || organizationId;
   const [usersList, setUsersList] = useState([]);
   const [buildings, setBuildings] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -91,13 +95,13 @@ export default function UsersView({
   const canManageUsers = currentUserDesignation === 'Facility Administrator' && !isDemoAccount;
 
   useEffect(() => {
-    if (!organizationId) return;
+    if (!invitedOrganizationId) return;
 
     const loadBuildings = async () => {
       const { data, error } = await supabase
         .from('buildings')
         .select('code, name')
-        .eq('organization_id', organizationId)
+        .eq('organization_id', invitedOrganizationId)
         .order('name');
 
       if (error) {
@@ -109,7 +113,7 @@ export default function UsersView({
     };
 
     loadBuildings();
-  }, [organizationId]);
+  }, [invitedOrganizationId]);
 
   useEffect(() => {
     const updateClock = () => {
@@ -283,6 +287,9 @@ export default function UsersView({
         if (error) throw error;
         setNotice(`Updated post & designation for ${formData.full_name}.`);
       } else {
+        if (!invitedOrganizationId) {
+          throw new Error('Your organization could not be verified. No invite was sent.');
+        }
         const inviteClient = getInviteClient();
         const { error } = await inviteClient.auth.signInWithOtp({
           email: formData.email.trim(),
@@ -290,6 +297,7 @@ export default function UsersView({
             shouldCreateUser: true,
             emailRedirectTo: `${window.location.origin}/set-password`,
             data: {
+              organization_id: invitedOrganizationId,
               full_name: formData.full_name.trim(),
               post: formData.post.trim(),
               designation: formData.designation,
@@ -433,6 +441,10 @@ export default function UsersView({
       setBulkError('Demo Preview Mode: Bulk user provisioning is disabled.');
       return;
     }
+    if (!invitedOrganizationId) {
+      setBulkError('Your organization could not be verified. No invites were sent.');
+      return;
+    }
     if (bulkPreviewRows.length === 0) return;
 
     setIsBulkUploading(true);
@@ -450,6 +462,7 @@ export default function UsersView({
             shouldCreateUser: true,
             emailRedirectTo: `${window.location.origin}/set-password`,
             data: {
+              organization_id: invitedOrganizationId,
               full_name: userRow.full_name,
               post: userRow.post,
               designation: userRow.designation,
