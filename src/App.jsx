@@ -6,7 +6,10 @@ import AppShell from './components/layout/AppShell';
 import SetPasswordPage from './components/auth/SetPasswordPage';
 
 function AppRouter() {
-  const [pathname, setPathname] = useState(window.location.pathname);
+  const [location, setLocation] = useState(() => ({
+    pathname: window.location.pathname,
+    hash: window.location.hash,
+  }));
   const {
     currentUser,
     currentProfile,
@@ -18,9 +21,16 @@ function AppRouter() {
   } = useAuth();
 
   useEffect(() => {
-    const updatePathname = () => setPathname(window.location.pathname);
-    window.addEventListener('popstate', updatePathname);
-    return () => window.removeEventListener('popstate', updatePathname);
+    const updateLocation = () => setLocation({
+      pathname: window.location.pathname,
+      hash: window.location.hash,
+    });
+    window.addEventListener('popstate', updateLocation);
+    window.addEventListener('hashchange', updateLocation);
+    return () => {
+      window.removeEventListener('popstate', updateLocation);
+      window.removeEventListener('hashchange', updateLocation);
+    };
   }, []);
 
   if (isCheckingSession) {
@@ -34,7 +44,14 @@ function AppRouter() {
     );
   }
 
-  if (pathname === '/set-password') {
+  const authLinkHash = location.hash.toLowerCase();
+  const isPasswordSetupRoute =
+    location.pathname === '/set-password' ||
+    authLinkHash.includes('type=invite') ||
+    authLinkHash.includes('type=recovery') ||
+    authLinkHash.includes('access_token');
+
+  if (isPasswordSetupRoute) {
     return <SetPasswordPage />;
   }
 
