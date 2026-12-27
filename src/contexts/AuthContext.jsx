@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { normalizeBuildingScope } from '../config/navigation';
 
@@ -159,6 +159,12 @@ export function AuthProvider({ children }) {
           sessionStorage.removeItem('campustwin_active_nav');
         } else if (session?.user && event === 'SIGNED_IN') {
           await validateUserProfile(session.user);
+        } else if (session?.user && event === 'PASSWORD_RECOVERY') {
+          window.history.replaceState({}, '', '/set-password');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+          setTimeout(() => {
+            validateUserProfile(session.user);
+          }, 0);
         }
       }
     );

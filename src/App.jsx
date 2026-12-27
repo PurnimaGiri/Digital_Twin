@@ -1,10 +1,12 @@
-import React from 'react';
+import { useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import AuthPage from './components/auth/AuthPage';
 import CampusWizard from './components/onboarding/CampusWizard';
 import AppShell from './components/layout/AppShell';
+import SetPasswordPage from './components/auth/SetPasswordPage';
 
 function AppRouter() {
+  const [pathname, setPathname] = useState(window.location.pathname);
   const {
     currentUser,
     currentProfile,
@@ -15,6 +17,12 @@ function AppRouter() {
     signOut,
   } = useAuth();
 
+  useEffect(() => {
+    const updatePathname = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', updatePathname);
+    return () => window.removeEventListener('popstate', updatePathname);
+  }, []);
+
   if (isCheckingSession) {
     return (
       <div className="h-screen w-screen flex flex-col items-center justify-center bg-[#0B1727] text-white p-4 gap-3">
@@ -24,6 +32,10 @@ function AppRouter() {
         </p>
       </div>
     );
+  }
+
+  if (pathname === '/set-password') {
+    return <SetPasswordPage />;
   }
 
   if (!currentUser || !currentProfile) {

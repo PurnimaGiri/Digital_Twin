@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import {
   Users as UsersIcon,
@@ -249,6 +249,7 @@ export default function UsersView({
         email: targetEmail.trim(),
         options: {
           shouldCreateUser: false,
+          emailRedirectTo: `${window.location.origin}/set-password`,
         },
       });
       if (error) throw error;
@@ -287,6 +288,7 @@ export default function UsersView({
           email: formData.email.trim(),
           options: {
             shouldCreateUser: true,
+            emailRedirectTo: `${window.location.origin}/set-password`,
             data: {
               full_name: formData.full_name.trim(),
               post: formData.post.trim(),
@@ -448,6 +450,7 @@ export default function UsersView({
           email: userRow.email,
           options: {
             shouldCreateUser: true,
+            emailRedirectTo: `${window.location.origin}/set-password`,
             data: {
               full_name: userRow.full_name,
               post: userRow.post,
