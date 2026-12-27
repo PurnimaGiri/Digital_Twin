@@ -1,0 +1,216 @@
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { supabase } from '../lib/supabase';
+import { normalizeBuildingScope } from '../config/navigation';
+
+const AuthContext = createContext(null);
+
+export function AuthProvider({ children }) {
+  const [currentUser, setCurrentUser] = useState(null);
+  const [currentProfile, setCurrentProfile] = useState(null);
+  const [organization, setOrganization] = useState(null);
+  const [campusRevision, setCampusRevision] = useState(0);
+  const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const [isCheckingSession, setIsCheckingSession] = useState(true);
+  const [authError, setAuthError] = useState('');
+
+  const checkOnboardingStatus = useCallback(async (profile, userEmail) => {
+    const isDemo = (userEmail || '').trim().toLowerCase() === 'demo@campustwin.io';
+    if (isDemo || !profile?.organization_id) {
+      setNeedsOnboarding(false);
+      return;
+    }
+
+    const { count, error } = await supabase
+      .from('buildings')
+      .select('id', { count: 'exact', head: true })
+      .eq('organization_id', profile.organization_id);
+
+    setNeedsOnboarding(!error && count === 0);
+  }, []);
+
+  const refreshCampus = useCallback(() => {
+    setCampusRevision((revision) => revision + 1);
+  }, []);
+
+  const validateUserProfile = useCallback(async (user) => {
+    try {
+      let { data: profile, error: profileError } = await supabase
+        .from('user_profiles')
+        .select('id, organization_id, full_name, email, post, designation, assigned_building, status')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      if (!profile && user.email) {
+        const { data: preProvisioned, error: emailError } = await supabase
+          .from('user_profiles')
+          .select('id, organization_id, full_name, email, post, designation, assigned_building, status')
+          .eq('email', user.email.toLowerCase())
+          .maybeSingle();
+
+        if (!emailError && preProvisioned) {
+          const { data: linkedProfile, error: linkError } = await supabase
+            .from('user_profiles')
+            .update({
+              id: user.id,
+              status: preProvisioned.status === 'Inactive' ? 'Inactive' : 'Active',
+              last_login_at: new Date().toISOString(),
+            })
+            .eq('email', user.email.toLowerCase())
+            .select('id, organization_id, full_name, email, post, designation, assigned_building, status')
+            .single();
+
+          if (!linkError && linkedProfile) {
+            profile = linkedProfile;
+          }
+        }
+      }
+
+      if (profileError || !profile) {
+        await supabase.auth.signOut();
+        setCurrentUser(null);
+        setCurrentProfile(null);
+        setOrganization(null);
+        setCampusRevision(0);
+        setNeedsOnboarding(false);
+        setAuthError('No authorized profile found for this account.');
+        return false;
+      }
+
+      if (profile.status === 'Inactive') {
+        await supabase.auth.signOut();
+        setCurrentUser(null);
+        setCurrentProfile(null);
+        setOrganization(null);
+        setCampusRevision(0);
+        setNeedsOnboarding(false);
+        setAuthError('Your CampusTwin account has been deactivated. Contact the Facility Administrator.');
+        return false;
+      }
+
+      if (profile.status === 'Pending') {
+        await supabase
+          .from('user_profiles')
+          .update({ status: 'Active', last_login_at: new Date().toISOString() })
+          .eq('id', user.id);
+        profile.status = 'Active';
+      }
+
+      profile.assigned_building = normalizeBuildingScope(profile.assigned_building);
+
+      let userOrganization = null;
+      if (profile.organization_id) {
+        const { data, error: organizationError } = await supabase
+          .from('organizations')
+          .select('*')
+          .eq('id', profile.organization_id)
+          .maybeSingle();
+
+        if (organizationError) {
+          console.error('Failed to load organization details:', organizationError);
+        } else {
+          userOrganization = data;
+        }
+      }
+
+      setCurrentUser(user);
+      setCurrentProfile(profile);
+      setOrganization(userOrganization);
+      setAuthError('');
+      await checkOnboardingStatus(profile, user.email);
+      return true;
+    } catch (err) {
+      await supabase.auth.signOut();
+      setCurrentUser(null);
+      setCurrentProfile(null);
+      setOrganization(null);
+      setCampusRevision(0);
+      setNeedsOnboarding(false);
+      setAuthError(err.message || 'Authorization failed.');
+      return false;
+    }
+  }, [checkOnboardingStatus]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const init = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user && isMounted) {
+          await validateUserProfile(session.user);
+        }
+      } catch (err) {
+        console.error('Session check failed:', err);
+      } finally {
+        if (isMounted) setIsCheckingSession(false);
+      }
+    };
+
+    init();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      async (event, session) => {
+        if (event === 'SIGNED_OUT') {
+          setCurrentUser(null);
+          setCurrentProfile(null);
+          setOrganization(null);
+          setCampusRevision(0);
+          setNeedsOnboarding(false);
+          sessionStorage.removeItem('campustwin_active_nav');
+        } else if (session?.user && event === 'SIGNED_IN') {
+          await validateUserProfile(session.user);
+        }
+      }
+    );
+
+    return () => {
+      isMounted = false;
+      subscription?.unsubscribe();
+    };
+  }, [validateUserProfile]);
+
+  const signOut = useCallback(async () => {
+    await supabase.auth.signOut();
+    setCurrentUser(null);
+    setCurrentProfile(null);
+    setOrganization(null);
+    setCampusRevision(0);
+    setNeedsOnboarding(false);
+    setAuthError('');
+    sessionStorage.removeItem('campustwin_active_nav');
+  }, []);
+
+  const value = {
+    currentUser,
+    currentProfile,
+    organization,
+    campusRevision,
+    refreshCampus,
+    organizationLabel: [
+      organization?.name ||
+        organization?.org_name ||
+        organization?.organization_name ||
+        currentUser?.user_metadata?.org_name ||
+        'Your Campus',
+      organization?.city || organization?.location,
+    ]
+      .filter(Boolean)
+      .join(' • '),
+    organizationId: currentProfile?.organization_id || null,
+    needsOnboarding,
+    setNeedsOnboarding,
+    isCheckingSession,
+    authError,
+    setAuthError,
+    validateUserProfile,
+    signOut,
+  };
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside an AuthProvider');
+  return ctx;
+}

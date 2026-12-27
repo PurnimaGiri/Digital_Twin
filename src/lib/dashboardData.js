@@ -46,11 +46,15 @@ async function fetchLatestReadings(roomIds = []) {
 }
 
 // Fetch buildings, floors and rooms.
-async function fetchBuildingStructure(buildingCode = 'All') {
-  const { data: buildings, error: buildingError } = await supabase
+async function fetchBuildingStructure(buildingCode = 'All', organizationId = null) {
+  let buildingQuery = supabase
     .from('buildings')
     .select('id, name, code, description');
+  if (organizationId) {
+    buildingQuery = buildingQuery.eq('organization_id', organizationId);
+  }
 
+  const { data: buildings, error: buildingError } = await buildingQuery;
   if (buildingError) throw buildingError;
 
   const allBuildings = buildings || [];
@@ -137,9 +141,12 @@ export function calculateBuildingSnapshotStats(building, floors, rooms, latestRe
   };
 }
 
-export async function fetchDashboardMetrics() {
+export async function fetchDashboardMetrics(organizationId = null) {
   try {
-    const { buildings, floors, rooms } = await fetchBuildingStructure('All');
+    const { buildings, floors, rooms } = await fetchBuildingStructure(
+      'All',
+      organizationId
+    );
 
     const roomIds = rooms.map((room) => room.id);
     const readings = await fetchLatestReadings(roomIds);
@@ -166,12 +173,18 @@ export async function fetchDashboardMetrics() {
       readings.map((reading) => [reading.room_id, reading])
     );
 
-    const { count: activeAlertsCount, error: alertError } = await supabase
-      .from('alerts')
-      .select('id', { count: 'exact', head: true })
-      .eq('status', 'active');
-
-    if (alertError) throw alertError;
+    const organizationRoomIds = rooms.map((room) => room.id);
+    let activeAlertsCount = 0;
+    if (organizationRoomIds.length) {
+      const { count, error: alertError } = await supabase
+        .from('alerts')
+        .select('id', { count: 'exact', head: true })
+        .eq('organization_id', organizationId)
+        .eq('status', 'active')
+        .in('room_id', organizationRoomIds);
+      if (alertError) throw alertError;
+      activeAlertsCount = count || 0;
+    }
 
     const buildingSnapshots = buildings.map((building) =>
       calculateBuildingSnapshotStats(building, floors, rooms, latestReadingByRoom)
@@ -214,11 +227,11 @@ export async function fetchDashboardMetrics() {
  * Fetch historical dashboard metrics from Supabase.
  * Supported periods: 24 hours, 7 days and 30 days.
  */
-export async function fetchPeriodMetrics(hours = 24) {
+export async function fetchPeriodMetrics(hours = 24, organizationId = null) {
   try {
     const [periodRes, liveRes] = await Promise.all([
       supabase.rpc('get_dashboard_period_metrics', { p_hours: hours }),
-      fetchDashboardMetrics(),
+      fetchDashboardMetrics(organizationId),
     ]);
 
     if (periodRes.error) throw periodRes.error;
@@ -226,6 +239,11 @@ export async function fetchPeriodMetrics(hours = 24) {
     // Combine period-averaged KPIs with live synchronized buildingSnapshots
     return {
       ...(periodRes.data || {}),
+      totalRooms: liveRes?.totalRooms ?? periodRes.data?.totalRooms,
+      roomsReporting: liveRes?.roomsReporting ?? periodRes.data?.roomsReporting,
+      telemetryCoverage:
+        liveRes?.telemetryCoverage ?? periodRes.data?.telemetryCoverage,
+      activeAlertsCount: liveRes?.activeAlertsCount ?? periodRes.data?.activeAlertsCount,
       buildingSnapshots:
         liveRes?.buildingSnapshots || periodRes.data?.buildingSnapshots || [],
     };
@@ -376,12 +394,19 @@ function attachLocation(record, locationData) {
   };
 }
 
-export async function fetchActiveAlerts() {
+export async function fetchActiveAlerts(organizationId) {
   try {
+    if (!organizationId) return [];
+    const { rooms } = await fetchBuildingStructure('All', organizationId);
+    const roomIds = rooms.map((room) => room.id);
+    if (!roomIds.length) return [];
+
     const { data: alerts, error } = await supabase
       .from('alerts')
       .select('id, room_id, alert_type, severity, message, status, created_at')
+      .eq('organization_id', organizationId)
       .in('status', ['active', 'acknowledged'])
+      .in('room_id', roomIds)
       .order('created_at', { ascending: false })
       .limit(10);
 
@@ -398,13 +423,19 @@ export async function fetchActiveAlerts() {
   }
 }
 
-export async function fetchRecommendations() {
+export async function fetchRecommendations(organizationId) {
   try {
+    if (!organizationId) return [];
+    const { rooms } = await fetchBuildingStructure('All', organizationId);
+    const roomIds = rooms.map((room) => room.id);
+    if (!roomIds.length) return [];
+
     const { data: recommendations, error } = await supabase
       .from('recommendations')
       .select(
         'id, room_id, title, description, recommendation_type, priority, status, created_at'
       )
+      .in('room_id', roomIds)
       .order('created_at', { ascending: false })
       .limit(10);
 

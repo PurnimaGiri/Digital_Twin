@@ -12,7 +12,8 @@ import {
   CheckCircle2,
   Search,
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
+import { fetchOrganizationCampus, fetchTelemetryReadings } from '../lib/organizationData';
 
 const REPORT_TYPE_DAYS = {
   'Daily Energy Report': 1,
@@ -29,10 +30,14 @@ export default function ReportsView({
   userName = 'User',
   assignedBuilding = 'All',
   setActiveNav,
+  organizationId,
 }) {
+  const { organizationLabel, campusRevision } = useAuth();
   const isBuildingLocked = Boolean(assignedBuilding && assignedBuilding !== 'All');
 
   const [buildings, setBuildings] = useState([]);
+  const [floors, setFloors] = useState([]);
+  const [rooms, setRooms] = useState([]);
   const [reportType, setReportType] = useState('Daily Energy Report');
   const [building, setBuilding] = useState(
     isBuildingLocked ? assignedBuilding : 'All'
@@ -65,6 +70,16 @@ export default function ReportsView({
   }, [assignedBuilding, isBuildingLocked]);
 
   useEffect(() => {
+    if (
+      !isBuildingLocked &&
+      building !== 'All' &&
+      !buildings.some((campusBuilding) => campusBuilding.code === building)
+    ) {
+      setBuilding('All');
+    }
+  }, [building, buildings, isBuildingLocked]);
+
+  useEffect(() => {
     const updateClock = () => {
       const now = new Date();
       setCurrentTime24(
@@ -83,14 +98,18 @@ export default function ReportsView({
 
   useEffect(() => {
     async function loadBuildings() {
-      const { data } = await supabase
-        .from('buildings')
-        .select('id, name, code')
-        .order('name');
-      setBuildings(data || []);
+      try {
+        const campus = await fetchOrganizationCampus(organizationId);
+        setBuildings(campus.buildings);
+        setFloors(campus.floors);
+        setRooms(campus.rooms);
+      } catch (error) {
+        console.error('Failed to load report organization buildings:', error);
+        setErrorMessage(error.message || 'Unable to load organization buildings.');
+      }
     }
     loadBuildings();
-  }, []);
+  }, [campusRevision, organizationId]);
 
   const getInitials = (name) => {
     if (!name) return 'U';
@@ -105,33 +124,143 @@ export default function ReportsView({
       setErrorMessage('');
 
       const days = REPORT_TYPE_DAYS[reportType] || 1;
-      const { data, error } = await supabase.rpc('get_building_audit_report', {
-        p_building_code: building,
-        p_report_date: dateRange,
-        p_days: days,
+      const selectedBuildingIds = new Set(
+        buildings
+          .filter((campusBuilding) =>
+            building === 'All' ? true : campusBuilding.code === building
+          )
+          .map((campusBuilding) => campusBuilding.id)
+      );
+      const selectedFloorIds = new Set(
+        floors
+          .filter((floor) => selectedBuildingIds.has(floor.building_id))
+          .map((floor) => floor.id)
+      );
+      const scopedRooms = rooms.filter((room) => selectedFloorIds.has(room.floor_id));
+
+      if (!organizationId || scopedRooms.length === 0) {
+        setReportData({
+          totalEnergyKwh: 0,
+          avgPowerKw: 0,
+          avgOccupants: 0,
+          totalCapacity: 0,
+          avgOccupancyPct: 0,
+          anomalyCount: 0,
+          efficiencyScore: 100,
+          totalWasteKwh: 0,
+          rooms: [],
+        });
+        return;
+      }
+
+      const toDate = new Date(`${dateRange}T00:00:00+05:30`);
+      toDate.setUTCDate(toDate.getUTCDate() + 1);
+      const fromDate = new Date(toDate);
+      fromDate.setUTCDate(fromDate.getUTCDate() - days);
+      const readings = await fetchTelemetryReadings(
+        scopedRooms.map((room) => room.id),
+        { from: fromDate.toISOString(), to: toDate.toISOString() }
+      );
+      const floorById = new Map(floors.map((floor) => [floor.id, floor]));
+      const buildingById = new Map(buildings.map((item) => [item.id, item]));
+      const readingsByRoom = new Map();
+      readings.forEach((reading) => {
+        const list = readingsByRoom.get(reading.room_id) || [];
+        list.push(reading);
+        readingsByRoom.set(reading.room_id, list);
       });
 
-      if (error) throw error;
-      if (data) {
-        setReportData({
-          totalEnergyKwh: Number(data.totalEnergyKwh || 0),
-          avgPowerKw: Number(data.avgPowerKw || 0),
-          avgOccupants: Number(data.avgOccupants || 0),
-          totalCapacity: Number(data.totalCapacity || 0),
-          avgOccupancyPct: Number(data.avgOccupancyPct || 0),
-          anomalyCount: Number(data.anomalyCount || 0),
-          efficiencyScore: Number(data.efficiencyScore || 100),
-          totalWasteKwh: Number(data.totalWasteKwh || 0),
-          rooms: data.rooms || [],
-        });
-      }
+      const roomReports = scopedRooms.map((room) => {
+        const roomReadings = readingsByRoom.get(room.id) || [];
+        const average = (field) =>
+          roomReadings.length
+            ? roomReadings.reduce((sum, item) => sum + Number(item[field] || 0), 0) /
+              roomReadings.length
+            : 0;
+        const occupancy = average('occupancy');
+        const powerKw = average('energy_kw');
+        const tempC = average('temperature');
+        const co2Ppm = roomReadings.reduce(
+          (peak, item) => Math.max(peak, Number(item.co2 || 0)),
+          0
+        );
+        const idleWaste = occupancy === 0 && powerKw > 1.5;
+        const status =
+          roomReadings.length === 0
+            ? 'No Telemetry'
+            : co2Ppm > 1200
+            ? 'Critical CO₂'
+            : idleWaste
+            ? 'Idle Waste'
+            : 'Optimal Performance';
+        const floor = floorById.get(room.floor_id);
+        const campusBuilding = floor ? buildingById.get(floor.building_id) : null;
+        const efficiencyNum = status === 'Critical CO₂' ? 65 : idleWaste ? 75 : 95;
+
+        return {
+          roomId: room.id,
+          room: room.room_no,
+          floor: floor?.name || '',
+          building: campusBuilding?.name || '',
+          occupants: Number(occupancy.toFixed(1)),
+          peakOccupants: roomReadings.reduce(
+            (peak, item) => Math.max(peak, Number(item.occupancy || 0)),
+            0
+          ),
+          capacity: Number(room.capacity || 0),
+          powerKw: Number(powerKw.toFixed(2)),
+          energyKwh: Number((powerKw * days * 24).toFixed(2)),
+          tempC: Number(tempC.toFixed(1)),
+          co2Ppm,
+          status,
+          efficiencyNum,
+          efficiency: `${efficiencyNum}%`,
+          action:
+            status === 'Critical CO₂'
+              ? 'Review ventilation and air quality.'
+              : idleWaste
+              ? 'Check HVAC and lighting while unoccupied.'
+              : roomReadings.length
+              ? 'Continue monitoring.'
+              : 'No telemetry readings recorded in this period.',
+          wasteKwh: idleWaste ? Number((powerKw * days * 24).toFixed(2)) : 0,
+        };
+      });
+      const reportingRooms = roomReports.filter((item) => item.status !== 'No Telemetry');
+      const totalCapacity = roomReports.reduce((sum, item) => sum + item.capacity, 0);
+      const avgOccupants = reportingRooms.reduce((sum, item) => sum + item.occupants, 0);
+      const totalEnergyKwh = reportingRooms.reduce((sum, item) => sum + item.energyKwh, 0);
+      const anomalyCount = roomReports.filter(
+        (item) => !['Optimal Performance', 'No Telemetry'].includes(item.status)
+      ).length;
+
+      setReportData({
+        totalEnergyKwh: Number(totalEnergyKwh.toFixed(2)),
+        avgPowerKw: Number((totalEnergyKwh / (days * 24)).toFixed(2)),
+        avgOccupants: Number(avgOccupants.toFixed(1)),
+        totalCapacity,
+        avgOccupancyPct: totalCapacity
+          ? Number(((avgOccupants / totalCapacity) * 100).toFixed(1))
+          : 0,
+        anomalyCount,
+        efficiencyScore: reportingRooms.length
+          ? Math.round(
+              reportingRooms.reduce((sum, item) => sum + item.efficiencyNum, 0) /
+                reportingRooms.length
+            )
+          : 100,
+        totalWasteKwh: Number(
+          roomReports.reduce((sum, item) => sum + item.wasteKwh, 0).toFixed(2)
+        ),
+        rooms: roomReports,
+      });
     } catch (err) {
       console.error('Report generation error:', err);
       setErrorMessage(err.message || 'Unable to fetch report data from Supabase.');
     } finally {
       setIsLoading(false);
     }
-  }, [building, dateRange, reportType]);
+  }, [building, buildings, dateRange, floors, organizationId, reportType, rooms]);
 
   useEffect(() => {
     fetchAuditReport();
@@ -264,7 +393,7 @@ export default function ReportsView({
       doc.setFontSize(8);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(148, 163, 184);
-      doc.text('IILM UNIVERSITY • GREATER NOIDA • SUSTAINABILITY & FACILITY AUDIT', 14, 20);
+      doc.text(`${organizationLabel} • SUSTAINABILITY & FACILITY AUDIT`, 14, 20);
 
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(8);
@@ -448,7 +577,7 @@ export default function ReportsView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-[10px] sm:text-xs font-bold tracking-wider text-blue-600 uppercase mb-1">
-            IILM UNIVERSITY • GREATER NOIDA
+            {organizationLabel}
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
             Building Performance Reports
@@ -515,7 +644,7 @@ export default function ReportsView({
                   onChange={(e) => handleBuildingChange(e.target.value)}
                   className="w-full appearance-none bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-medium text-slate-800 outline-none focus:border-blue-500 transition shadow-sm cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
                 >
-                  <option value="All">All buildings (91 rooms)</option>
+                  <option value="All">All buildings</option>
                   {buildings.map((b) => (
                     <option key={b.id} value={b.code}>
                       {b.name}
@@ -627,6 +756,18 @@ export default function ReportsView({
                   </p>
                 </div>
 
+                {reportData.rooms.length === 0 && (
+                  <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-sm text-slate-500">
+                    No rooms yet
+                  </p>
+                )}
+                {reportData.rooms.length > 0 &&
+                  reportData.rooms.every((item) => item.status === 'No Telemetry') && (
+                    <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-sm text-slate-500">
+                      No telemetry yet
+                    </p>
+                  )}
+
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
                   <p className="text-[11px] font-semibold text-slate-500">Average Occupancy</p>
                   <p className="text-lg font-bold text-slate-900 mt-1">
@@ -737,7 +878,9 @@ export default function ReportsView({
                       ) : filteredRooms.length === 0 ? (
                         <tr>
                           <td colSpan={6} className="py-10 text-center text-slate-400">
-                            No room audit records found for the selected date and filter.
+                            {reportData.rooms.length === 0
+                              ? 'No rooms yet'
+                              : 'No telemetry or room audit records match the selected filters.'}
                           </td>
                         </tr>
                       ) : (

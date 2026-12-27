@@ -21,6 +21,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
 
 function getInviteClient() {
   return createClient(supabase.supabaseUrl, supabase.supabaseKey, {
@@ -56,8 +57,11 @@ export default function UsersView({
   userEmail = '',
   currentUserDesignation = 'Facility Administrator',
   setActiveNav,
+  organizationId,
 }) {
+  const { organizationLabel } = useAuth();
   const [usersList, setUsersList] = useState([]);
+  const [buildings, setBuildings] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -85,6 +89,27 @@ export default function UsersView({
 
   const isDemoAccount = userEmail.trim().toLowerCase() === 'demo@campustwin.io';
   const canManageUsers = currentUserDesignation === 'Facility Administrator' && !isDemoAccount;
+
+  useEffect(() => {
+    if (!organizationId) return;
+
+    const loadBuildings = async () => {
+      const { data, error } = await supabase
+        .from('buildings')
+        .select('code, name')
+        .eq('organization_id', organizationId)
+        .order('name');
+
+      if (error) {
+        console.error('Error loading organization buildings:', error);
+        setErrorMessage(error.message || 'Failed to load organization buildings.');
+        return;
+      }
+      setBuildings(data || []);
+    };
+
+    loadBuildings();
+  }, [organizationId]);
 
   useEffect(() => {
     const updateClock = () => {
@@ -312,9 +337,9 @@ export default function UsersView({
   const handleDownloadCsvTemplate = () => {
     const csvContent = [
       'full_name,email,post,designation,assigned_building',
-      'Dr. Amit Verma,amit.verma@iilm.edu,Head of Department,Energy Manager,ENG',
-      'Priya Singh,priya.singh@iilm.edu,Lab Coordinator,Operations Staff,SVH',
-      'Prof. Rohit Sharma,rohit.sharma@iilm.edu,Faculty Member,Read-only User,LAW',
+      'Alex Example,alex@example.com,Head of Department,Energy Manager,All',
+      'Taylor Example,taylor@example.com,Lab Coordinator,Operations Staff,All',
+      'Jordan Example,jordan@example.com,Faculty Member,Read-only User,All',
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -376,7 +401,7 @@ export default function UsersView({
             buildingIdx !== -1 && cols[buildingIdx]
               ? cols[buildingIdx].toUpperCase()
               : 'ALL';
-          const assigned_building = ['SVH', 'ENG', 'LAW'].includes(rawBldg)
+          const assigned_building = buildings.some((building) => building.code === rawBldg)
             ? rawBldg
             : 'All';
 
@@ -505,7 +530,7 @@ export default function UsersView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-[10px] sm:text-xs font-bold tracking-wider text-blue-600 uppercase mb-1">
-            IILM UNIVERSITY • GREATER NOIDA
+            {organizationLabel}
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
             User &amp; Designation Management
@@ -638,9 +663,11 @@ export default function UsersView({
               className="w-full appearance-none bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-8 py-2 text-xs font-medium text-slate-700 outline-none cursor-pointer"
             >
               <option value="All">All building scopes</option>
-              <option value="SVH">SVH Only</option>
-              <option value="ENG">Engineering Block Only</option>
-              <option value="LAW">Law Block Only</option>
+              {buildings.map((building) => (
+                <option key={building.code} value={building.code}>
+                  {building.name}
+                </option>
+              ))}
             </select>
             <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
           </div>
@@ -694,11 +721,9 @@ export default function UsersView({
                   const buildingName =
                     user.assigned_building === 'All'
                       ? 'All Campus Buildings'
-                      : user.assigned_building === 'ENG'
-                      ? 'Engineering Block'
-                      : user.assigned_building === 'LAW'
-                      ? 'Law Block'
-                      : user.assigned_building;
+                      : buildings.find(
+                          (building) => building.code === user.assigned_building
+                        )?.name || user.assigned_building;
 
                   return (
                     <tr key={user.id} className="hover:bg-slate-50/80 transition">
@@ -827,7 +852,7 @@ export default function UsersView({
                   disabled={Boolean(editingUser)}
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="name@iilm.edu"
+                  placeholder="name@example.com"
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium outline-none focus:border-blue-500 disabled:opacity-60"
                 />
               </div>
@@ -877,9 +902,11 @@ export default function UsersView({
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium outline-none"
                 >
                   <option value="All">All Campus Buildings</option>
-                  <option value="SVH">SVH Only</option>
-                  <option value="ENG">Engineering Block Only</option>
-                  <option value="LAW">Law Block Only</option>
+                  {buildings.map((building) => (
+                    <option key={building.code} value={building.code}>
+                      {building.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 

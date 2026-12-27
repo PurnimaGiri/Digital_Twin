@@ -14,18 +14,14 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
+import { fetchOrganizationCampus, fetchTelemetryReadings } from '../lib/organizationData';
 
 const PERIOD_OPTIONS = [
   { label: 'Last 24 Hours', hours: 24 },
   { label: 'Last 7 Days', hours: 168 },
   { label: 'Last 30 Days', hours: 720 },
 ];
-
-const BUILDING_COLORS = {
-  SVH: { hex: '#2563eb', badge: 'bg-blue-50 text-blue-700 border-blue-200', label: 'SVH' },
-  ENG: { hex: '#10b981', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', label: 'Engineering Block' },
-  LAW: { hex: '#f59e0b', badge: 'bg-amber-50 text-amber-700 border-amber-200', label: 'Law Block' },
-};
 
 function buildSmoothPath(points, yKey = 'y') {
   if (!points.length) return '';
@@ -48,7 +44,9 @@ export default function AnalyticsView({
   userName = 'User',
   assignedBuilding = 'All',
   setActiveNav,
+  organizationId,
 }) {
+  const { organizationLabel, campusRevision } = useAuth();
   const isBuildingLocked = Boolean(assignedBuilding && assignedBuilding !== 'All');
 
   const [buildings, setBuildings] = useState([]);
@@ -93,6 +91,18 @@ export default function AnalyticsView({
     }
   }, [assignedBuilding, isBuildingLocked]);
 
+  useEffect(() => {
+    if (
+      !isBuildingLocked &&
+      selectedBuilding !== 'All' &&
+      !buildings.some((building) => building.code === selectedBuilding)
+    ) {
+      setSelectedBuilding('All');
+      setSelectedFloor('All');
+      setSelectedRoom('All');
+    }
+  }, [buildings, isBuildingLocked, selectedBuilding]);
+
   const getInitials = (name) => {
     if (!name) return 'U';
     const parts = name.trim().split(' ');
@@ -102,18 +112,18 @@ export default function AnalyticsView({
 
   useEffect(() => {
     async function loadHierarchy() {
-      const [bRes, fRes, rRes] = await Promise.all([
-        supabase.from('buildings').select('id, name, code').order('name'),
-        supabase.from('Floors').select('id, building_id, floor_number, name').order('floor_number'),
-        supabase.from('Rooms').select('id, floor_id, room_no, capacity').order('room_no'),
-      ]);
-
-      setBuildings(bRes.data || []);
-      setFloors(fRes.data || []);
-      setRooms(rRes.data || []);
+      try {
+        const campus = await fetchOrganizationCampus(organizationId);
+        setBuildings(campus.buildings);
+        setFloors(campus.floors);
+        setRooms(campus.rooms);
+      } catch (error) {
+        console.error('Failed to load analytics organization buildings:', error);
+        setErrorMessage(error.message || 'Unable to load organization buildings.');
+      }
     }
     loadHierarchy();
-  }, []);
+  }, [campusRevision, organizationId]);
 
   useEffect(() => {
     const updateClock = () => {
@@ -150,38 +160,184 @@ export default function AnalyticsView({
       setIsLoading(true);
       setErrorMessage('');
 
-      const periodObj =
-        PERIOD_OPTIONS.find((p) => p.label === timeRange) || PERIOD_OPTIONS[0];
+      const period = PERIOD_OPTIONS.find((item) => item.label === timeRange) || PERIOD_OPTIONS[0];
+      const buildingIds = new Set(
+        buildings
+          .filter((item) => selectedBuilding === 'All' || item.code === selectedBuilding)
+          .map((item) => item.id)
+      );
+      const floorIds = new Set(
+        floors
+          .filter(
+            (floor) =>
+              buildingIds.has(floor.building_id) &&
+              (selectedFloor === 'All' || String(floor.id) === String(selectedFloor))
+          )
+          .map((floor) => floor.id)
+      );
+      const scopedRooms = rooms.filter(
+        (room) =>
+          floorIds.has(room.floor_id) &&
+          (selectedRoom === 'All' || String(room.id) === String(selectedRoom))
+      );
 
-      const { data, error } = await supabase.rpc('get_analytics_summary', {
-        p_building_code: selectedBuilding,
-        p_floor_id: selectedFloor === 'All' ? null : Number(selectedFloor),
-        p_room_id: selectedRoom === 'All' ? null : Number(selectedRoom),
-        p_hours: periodObj.hours,
+      if (!organizationId || scopedRooms.length === 0) {
+        setAnalytics({
+          series: [],
+          peakKw: 0,
+          peakTime: '—',
+          avgOccupancyPct: 0,
+          mostUtilizedRoom: '—',
+          mostUtilizedPct: 0,
+          potentialWasteKwh: 0,
+          wasteRoomsCount: 0,
+          topRooms: [],
+          buildingComparison: [],
+        });
+        return;
+      }
+
+      const start = new Date(Date.now() - period.hours * 60 * 60 * 1000);
+      const readings = await fetchTelemetryReadings(
+        scopedRooms.map((room) => room.id),
+        { from: start.toISOString() }
+      );
+      const roomById = new Map(scopedRooms.map((room) => [room.id, room]));
+      const floorById = new Map(floors.map((floor) => [floor.id, floor]));
+      const buildingById = new Map(buildings.map((item) => [item.id, item]));
+      const bucketMs = period.hours <= 24 ? 60 : period.hours <= 168 ? 360 : 1440;
+      const seriesBuckets = new Map();
+      const buildingTotals = new Map();
+      const roomTotals = new Map();
+
+      readings.forEach((reading) => {
+        const room = roomById.get(reading.room_id);
+        const floor = room ? floorById.get(room.floor_id) : null;
+        const campusBuilding = floor ? buildingById.get(floor.building_id) : null;
+        if (!room || !campusBuilding) return;
+
+        const timestamp = new Date(reading.recorded_at).getTime();
+        const bucket = Math.floor(timestamp / (bucketMs * 60000)) * bucketMs * 60000;
+        const labelDate = new Date(bucket);
+        const timeLabel =
+          bucketMs === 1440
+            ? labelDate.toLocaleDateString([], { month: 'short', day: 'numeric' })
+            : labelDate.toLocaleTimeString([], {
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+              });
+        const energy = Number(reading.energy_kw || 0);
+        const occupancy = Number(reading.occupancy || 0);
+        const capacity = Number(room.capacity || 0);
+        const occupancyPct = capacity ? (occupancy / capacity) * 100 : 0;
+        const bucketData = seriesBuckets.get(bucket) || {
+          time_label: timeLabel,
+          energy: 0,
+          co2: 0,
+          temp: 0,
+          occupancy_pct: 0,
+          count: 0,
+        };
+        bucketData.energy += energy;
+        bucketData.co2 += Number(reading.co2 || 0);
+        bucketData.temp += Number(reading.temperature || 0);
+        bucketData.occupancy_pct += occupancyPct;
+        bucketData.count += 1;
+        seriesBuckets.set(bucket, bucketData);
+
+        const buildingData = buildingTotals.get(campusBuilding.id) || {
+          building_code: campusBuilding.code,
+          avg_kw: 0,
+          avg_util_pct: 0,
+          count: 0,
+        };
+        buildingData.avg_kw += energy;
+        buildingData.avg_util_pct += occupancyPct;
+        buildingData.count += 1;
+        buildingTotals.set(campusBuilding.id, buildingData);
+
+        const roomData = roomTotals.get(room.id) || {
+          room_id: room.id,
+          room_label: room.room_no,
+          avg_occupancy: 0,
+          peak_occupancy: 0,
+          avg_kw: 0,
+          waste_kwh: 0,
+          capacity,
+          count: 0,
+        };
+        roomData.avg_occupancy += occupancy;
+        roomData.peak_occupancy = Math.max(roomData.peak_occupancy, occupancy);
+        roomData.avg_kw += energy;
+        if (occupancy === 0) roomData.waste_kwh += energy * (bucketMs / 60);
+        roomData.count += 1;
+        roomTotals.set(room.id, roomData);
       });
 
-      if (error) throw error;
-      if (data) {
-        setAnalytics({
-          series: data.series || [],
-          peakKw: Number(data.peakKw || 0),
-          peakTime: data.peakTime || '—',
-          avgOccupancyPct: Number(data.avgOccupancyPct || 0),
-          mostUtilizedRoom: data.mostUtilizedRoom || '—',
-          mostUtilizedPct: Number(data.mostUtilizedPct || 0),
-          potentialWasteKwh: Number(data.potentialWasteKwh || 0),
-          wasteRoomsCount: Number(data.wasteRoomsCount || 0),
-          topRooms: data.topRooms || [],
-          buildingComparison: data.buildingComparison || [],
-        });
-      }
+      const series = Array.from(seriesBuckets.entries())
+        .sort(([a], [b]) => a - b)
+        .map(([, item]) => ({
+          time_label: item.time_label,
+          energy: item.energy / item.count,
+          co2: item.co2 / item.count,
+          temp: item.temp / item.count,
+          occupancy_pct: item.occupancy_pct / item.count,
+        }));
+      const buildingComparison = Array.from(buildingTotals.values()).map((item) => ({
+        building_code: item.building_code,
+        avg_kw: (item.avg_kw / item.count).toFixed(1),
+        avg_util_pct: Math.round(item.avg_util_pct / item.count),
+      }));
+      const topRooms = Array.from(roomTotals.values())
+        .map((item) => ({
+          ...item,
+          util_pct: item.capacity
+            ? Math.round((item.avg_occupancy / item.count / item.capacity) * 100)
+            : 0,
+          waste_kwh: Number(item.waste_kwh.toFixed(1)),
+        }))
+        .sort((a, b) => b.util_pct - a.util_pct)
+        .slice(0, 10);
+      const peak = series.reduce(
+        (highest, item) => (item.energy > highest.energy ? item : highest),
+        { energy: 0, time_label: '—' }
+      );
+      const totalOccupancyPct = series.length
+        ? series.reduce((sum, item) => sum + item.occupancy_pct, 0) / series.length
+        : 0;
+      const wasteRooms = topRooms.filter((item) => item.waste_kwh > 0.5).length;
+
+      setAnalytics({
+        series,
+        peakKw: peak.energy,
+        peakTime: peak.time_label,
+        avgOccupancyPct: Math.round(totalOccupancyPct),
+        mostUtilizedRoom: topRooms[0]?.room_label || '—',
+        mostUtilizedPct: topRooms[0]?.util_pct || 0,
+        potentialWasteKwh: topRooms.reduce((sum, item) => sum + item.waste_kwh, 0),
+        wasteRoomsCount: wasteRooms,
+        topRooms,
+        buildingComparison,
+      });
     } catch (err) {
       console.error('Analytics load error:', err);
       setErrorMessage(err.message || 'Failed to load analytics data from Supabase.');
     } finally {
       setIsLoading(false);
     }
-  }, [selectedBuilding, selectedFloor, selectedRoom, timeRange]);
+  }, [
+    buildings,
+    floors,
+    organizationId,
+    rooms,
+    selectedBuilding,
+    selectedFloor,
+    selectedRoom,
+    timeRange,
+  ]);
 
   useEffect(() => {
     loadAnalytics();
@@ -332,21 +488,22 @@ export default function AnalyticsView({
     const circumference = 2 * Math.PI * radius;
     let cumulativeOffset = 0;
 
-    const segments = items.map((b) => {
+    const segments = items.map((b, index) => {
       const val = Number(b.avg_kw || 0);
       const pct = totalKw > 0 ? val / totalKw : 0;
       const dashArray = `${pct * circumference} ${circumference}`;
       const dashOffset = -cumulativeOffset;
       cumulativeOffset += pct * circumference;
-      const meta = BUILDING_COLORS[b.building_code] || {
-        hex: '#64748b',
+      const meta = {
+        hex: ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6'][index % 4],
         badge: 'bg-slate-100 text-slate-700 border-slate-200',
-        label: b.building_code,
       };
 
       return {
         ...b,
         ...meta,
+        label: buildings.find((building) => building.code === b.building_code)?.name ||
+          b.building_code,
         pctDisplay: Math.round(pct * 100),
         dashArray,
         dashOffset,
@@ -354,7 +511,7 @@ export default function AnalyticsView({
     });
 
     return { segments, totalKw: totalKw.toFixed(1), radius, circumference };
-  }, [analytics.buildingComparison]);
+  }, [analytics.buildingComparison, buildings]);
 
   return (
     <div className="flex-1 p-4 sm:p-8 bg-slate-50 text-slate-900 overflow-y-auto h-full space-y-6 font-sans">
@@ -404,7 +561,7 @@ export default function AnalyticsView({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <p className="text-[10px] sm:text-xs font-bold tracking-wider text-blue-600 uppercase mb-1">
-            IILM UNIVERSITY • GREATER NOIDA
+            {organizationLabel}
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
             Energy &amp; Occupancy Analytics
@@ -646,7 +803,7 @@ export default function AnalyticsView({
             </div>
           ) : !pointsFormatted.length ? (
             <div className="h-full flex items-center justify-center text-xs text-slate-400">
-              No telemetry readings found for the selected filter range.
+              {rooms.length === 0 ? 'No rooms yet' : 'No telemetry yet'}
             </div>
           ) : (
             <svg className="w-full h-full overflow-visible" viewBox="0 0 900 245">
@@ -837,7 +994,7 @@ export default function AnalyticsView({
               Building Energy Load Share
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Proportional average kW draw across IILM campus blocks
+              Proportional average kW draw across campus buildings
             </p>
           </div>
 
@@ -871,7 +1028,9 @@ export default function AnalyticsView({
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
                 <span className="text-[10px] font-bold uppercase text-slate-400">
-                  {hoveredBuilding || 'Combined'}
+                  {donutSegments.segments.find(
+                    (segment) => segment.building_code === hoveredBuilding
+                  )?.label || 'Combined'}
                 </span>
                 <span className="text-lg font-extrabold text-slate-900">
                   {hoveredBuilding

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Bell,
   ChevronDown,
@@ -9,12 +9,36 @@ import {
   ShieldAlert,
   Clock,
   Lightbulb,
+  Sparkles,
+  Box,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  analyzeOrganizationTelemetry,
+  fetchOrganizationTelemetryContext,
+  getCurrentReadingSummary,
+  simulateOrganizationTelemetry,
+} from '../lib/telemetryAiEngine';
 
-export default function AlertsView({ userName = 'User', setActiveNav }) {
+export default function AlertsView({
+  userName = 'User',
+  organizationId: providedOrganizationId,
+  setActiveNav,
+  setSelectedBuilding,
+}) {
+  const {
+    organizationLabel,
+    organizationId: authOrganizationId,
+    campusRevision,
+  } = useAuth();
+  const organizationId = providedOrganizationId || authOrganizationId;
   const [alerts, setAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [isScanning, setIsScanning] = useState(false);
+  const [isSimulating, setIsSimulating] = useState(false);
+  const [hasTelemetry, setHasTelemetry] = useState(false);
+  const [hasRooms, setHasRooms] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [severityFilter, setSeverityFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -24,6 +48,7 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
   const [errorMessage, setErrorMessage] = useState('');
   const [notice, setNotice] = useState('');
   const debounceRef = useRef(null);
+  const [organizationRoomIds, setOrganizationRoomIds] = useState([]);
 
   const getInitials = (name) => {
     if (!name) return 'U';
@@ -35,63 +60,60 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
   const loadAlertsData = useCallback(async () => {
     try {
       setErrorMessage('');
+      if (!organizationId) {
+        setAlerts([]);
+        setOrganizationRoomIds([]);
+        setHasRooms(false);
+        setHasTelemetry(false);
+        return;
+      }
+
+      const campus = await fetchOrganizationTelemetryContext(organizationId);
+      const { buildings, floors, rooms, readings } = campus;
+      const roomIds = rooms.map((room) => room.id);
+      setOrganizationRoomIds(roomIds);
+      setHasRooms(roomIds.length > 0);
+      setHasTelemetry(readings.length > 0);
+      if (!roomIds.length) {
+        setAlerts([]);
+        return;
+      }
+
       const { data: alertRows, error: alertError } = await supabase
         .from('alerts')
         .select('id, room_id, alert_type, severity, message, status, created_at')
+        .eq('organization_id', organizationId)
+        .in('room_id', roomIds)
         .order('created_at', { ascending: false })
         .limit(150);
 
       if (alertError) throw alertError;
 
-      const roomIds = [...new Set((alertRows || []).map((item) => item.room_id).filter(Boolean))];
-      if (roomIds.length === 0) {
+      const alertIds = [...new Set((alertRows || []).map((item) => item.id))];
+      if (!alertIds.length) {
         setAlerts([]);
         return;
       }
 
-      const [roomsRes, recsRes] = await Promise.all([
-        supabase.from('Rooms').select('id, room_no, floor_id').in('id', roomIds),
-        supabase
-          .from('recommendations')
-          .select('id, alert_id, title, status')
-          .not('alert_id', 'is', null),
-      ]);
+      const { data: recRows, error: recError } = await supabase
+        .from('recommendations')
+        .select('id, alert_id, title, description, status')
+        .in('alert_id', alertIds)
+        .in('room_id', roomIds);
+      if (recError) throw recError;
+      const recByAlertId = new Map((recRows || []).map((item) => [item.alert_id, item]));
 
-      if (roomsRes.error) throw roomsRes.error;
-      const roomRows = roomsRes.data || [];
-      const recByAlertId = new Map(
-        (recsRes.data || []).map((r) => [r.alert_id, r])
-      );
-
-      const floorIds = [...new Set(roomRows.map((item) => item.floor_id).filter(Boolean))];
-      const { data: floorRows, error: floorError } = floorIds.length
-        ? await supabase.from('Floors').select('id, name, building_id').in('id', floorIds)
-        : { data: [], error: null };
-      if (floorError) throw floorError;
-
-      const buildingIds = [...new Set((floorRows || []).map((item) => item.building_id).filter(Boolean))];
-      const { data: buildingRows, error: buildingError } = buildingIds.length
-        ? await supabase.from('buildings').select('id, name, code').in('id', buildingIds)
-        : { data: [], error: null };
-      if (buildingError) throw buildingError;
-
-      const roomMap = new Map(roomRows.map((item) => [item.id, item]));
-      const floorMap = new Map((floorRows || []).map((item) => [item.id, item]));
-      const buildingMap = new Map((buildingRows || []).map((item) => [item.id, item]));
+      const roomMap = new Map(rooms.map((item) => [item.id, item]));
+      const floorMap = new Map(floors.map((item) => [item.id, item]));
+      const buildingMap = new Map(buildings.map((item) => [item.id, item]));
+      const readingMap = new Map(readings.map((reading) => [reading.room_id, reading]));
 
       const mappedAlerts = (alertRows || []).map((item) => {
         const room = roomMap.get(item.room_id);
         const floor = room ? floorMap.get(room.floor_id) : null;
         const building = floor ? buildingMap.get(floor.building_id) : null;
         const code = building?.code || 'MAIN';
-        const buildingLabel =
-          code === 'SVH'
-            ? 'SVH'
-            : code === 'ENG'
-            ? 'Engineering Block'
-            : code === 'LAW'
-            ? 'Law Block'
-            : building?.name || 'Main Campus';
+        const buildingLabel = building?.name || code;
 
         const sev = String(item.severity || 'low').toLowerCase();
         const stat = String(item.status || 'active').toLowerCase();
@@ -100,11 +122,16 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
           ...item,
           severity: sev,
           status: stat,
-          buildingCode: code,
+          buildingCode: building?.code || null,
+          floorId: floor?.id,
           code: `ALT-${String(item.id).padStart(4, '0')}`,
           buildingName: buildingLabel,
-          floorName: floor?.name || '',
+          floorName: floor?.name || `Floor ${floor?.floor_number ?? ''}`.trim(),
           roomName: room?.room_no ? `Room ${room.room_no}` : `Room #${item.room_id}`,
+          currentReading: getCurrentReadingSummary(
+            item.alert_type,
+            readingMap.get(item.room_id)
+          ),
           severityLabel: sev.charAt(0).toUpperCase() + sev.slice(1),
           statusLabel: stat.charAt(0).toUpperCase() + stat.slice(1),
           linkedRecommendation: recByAlertId.get(item.id) || null,
@@ -118,7 +145,7 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [organizationId]);
 
   useEffect(() => {
     const updateClock = () => {
@@ -136,12 +163,15 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
     const timer = setInterval(updateClock, 1000);
     loadAlertsData();
 
-    const channel = supabase
-      .channel('alerts-live-updates')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, () => {
+    const scheduleLoad = () => {
         if (debounceRef.current) clearTimeout(debounceRef.current);
         debounceRef.current = setTimeout(loadAlertsData, 1200);
-      })
+      };
+    const channel = supabase
+      .channel(`alerts-live-updates-${organizationId || 'none'}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, scheduleLoad)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'recommendations' }, scheduleLoad)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'telemetry_readings' }, scheduleLoad)
       .subscribe();
 
     return () => {
@@ -149,10 +179,56 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
       if (debounceRef.current) clearTimeout(debounceRef.current);
       supabase.removeChannel(channel);
     };
-  }, [loadAlertsData]);
+  }, [loadAlertsData, organizationId, campusRevision]);
+
+  const handleRunAiScan = async () => {
+    try {
+      setIsScanning(true);
+      setErrorMessage('');
+      const result = await analyzeOrganizationTelemetry(organizationId);
+      setNotice(
+        `AI Scan complete: ${result.alertsCreated} new alert${result.alertsCreated === 1 ? '' : 's'} ` +
+        `and ${result.recommendationsCreated} recommendation${result.recommendationsCreated === 1 ? '' : 's'}.`
+      );
+      await loadAlertsData();
+    } catch (error) {
+      console.error('Manual organization AI Scan failed:', error);
+      setErrorMessage(error.message || 'AI Scan could not be completed.');
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleSimulateReadings = async () => {
+    try {
+      setIsSimulating(true);
+      setErrorMessage('');
+      const insertedCount = await simulateOrganizationTelemetry(organizationId);
+      const result = await analyzeOrganizationTelemetry(organizationId);
+      setNotice(
+        `Simulated ${insertedCount} room reading${insertedCount === 1 ? '' : 's'}; ` +
+        `generated ${result.alertsCreated} alert${result.alertsCreated === 1 ? '' : 's'} and ` +
+        `${result.recommendationsCreated} recommendation${result.recommendationsCreated === 1 ? '' : 's'}.`
+      );
+      await loadAlertsData();
+    } catch (error) {
+      console.error('Organization telemetry simulation failed:', error);
+      setErrorMessage(error.message || 'Live readings could not be simulated.');
+    } finally {
+      setIsSimulating(false);
+    }
+  };
+
+  const handleViewInTwin = (buildingCode) => {
+    if (buildingCode) setSelectedBuilding?.(buildingCode);
+    setActiveNav?.('Building');
+  };
 
   const handleUpdateAlertStatus = async (alertId, newStatus) => {
     try {
+      if (!alerts.some((alert) => alert.id === alertId && organizationRoomIds.includes(alert.room_id))) {
+        throw new Error('This alert is not part of the current organization.');
+      }
       setUpdatingId(alertId);
       setNotice('');
       setErrorMessage('');
@@ -195,6 +271,14 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
   });
 
   const activeCount = alerts.filter((item) => item.status === 'active').length;
+  const buildingOptions = Array.from(
+    new Map(
+      alerts.map((alert) => [
+        alert.buildingCode,
+        { code: alert.buildingCode, name: alert.buildingName },
+      ])
+    ).values()
+  );
   const acknowledgedCount = alerts.filter((item) => item.status === 'acknowledged').length;
   const highCount = alerts.filter(
     (item) =>
@@ -220,9 +304,11 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
               className="appearance-none bg-white border border-slate-300 rounded-xl pl-3 pr-8 py-1.5 text-xs font-bold text-slate-800 outline-none shadow-sm cursor-pointer"
             >
               <option value="All">All buildings</option>
-              <option value="SVH">SVH</option>
-              <option value="ENG">Engineering Block</option>
-              <option value="LAW">Law Block</option>
+              {buildingOptions.map((building) => (
+                <option key={building.code} value={building.code}>
+                  {building.name}
+                </option>
+              ))}
             </select>
             <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
           </div>
@@ -247,7 +333,7 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-[10px] sm:text-xs font-bold tracking-wider text-blue-600 uppercase mb-1">
-            IILM UNIVERSITY • GREATER NOIDA
+            {organizationLabel}
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
             Campus Anomaly Alerts
@@ -257,13 +343,25 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
           </p>
         </div>
 
-        <button
-          onClick={loadAlertsData}
-          className="flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition cursor-pointer shadow-sm self-start sm:self-auto"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-blue-600' : ''}`} />
-          Refresh alerts
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={handleRunAiScan}
+            disabled={isScanning || !organizationId}
+            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition cursor-pointer shadow-sm disabled:opacity-60"
+          >
+            <Sparkles className={`w-4 h-4 ${isScanning ? 'animate-pulse' : ''}`} />
+            {isScanning ? 'Scanning…' : 'Run AI Scan'}
+          </button>
+          <button
+            type="button"
+            onClick={loadAlertsData}
+            className="flex items-center gap-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition cursor-pointer shadow-sm"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-blue-600' : ''}`} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {errorMessage && (
@@ -395,6 +493,26 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
                     Fetching live alerts from Supabase...
                   </td>
                 </tr>
+              ) : !hasTelemetry && !errorMessage ? (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-slate-400">
+                    <div className="space-y-3">
+                      <p>
+                        No telemetry readings yet for this organization.
+                        {!hasRooms && ' Add rooms before simulating readings.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleSimulateReadings}
+                        disabled={isSimulating || !hasRooms}
+                        className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                      >
+                        <Sparkles className="h-4 w-4" />
+                        {isSimulating ? 'Simulating…' : 'Simulate Live Readings'}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
               ) : filteredAlerts.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-400">
@@ -413,9 +531,14 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
                       </p>
                     </td>
                     <td className="py-4 px-4 max-w-sm">
-                      <p className="font-semibold text-slate-800">{alert.alert_type}</p>
+                      <p className="font-semibold text-slate-800">
+                        {String(alert.alert_type || 'Campus alert').replace(/_/g, ' ')}
+                      </p>
                       <p className="text-[11px] text-slate-500 whitespace-normal mt-0.5">
                         {alert.message}
+                      </p>
+                      <p className="mt-1 text-[11px] font-medium text-slate-700">
+                        Current reading: {alert.currentReading}
                       </p>
                       {alert.linkedRecommendation && (
                         <button
@@ -427,6 +550,20 @@ export default function AlertsView({ userName = 'User', setActiveNav }) {
                           <span>Action: {alert.linkedRecommendation.title}</span>
                         </button>
                       )}
+                      {alert.linkedRecommendation?.description && (
+                        <p className="mt-1 text-[11px] text-emerald-700">
+                          {alert.linkedRecommendation.description}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleViewInTwin(alert.buildingCode)}
+                        disabled={!alert.buildingCode}
+                        className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:text-blue-900 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Box className="h-3.5 w-3.5" />
+                        View in 3D Twin
+                      </button>
                     </td>
                     <td className="py-4 px-4">
                       <span

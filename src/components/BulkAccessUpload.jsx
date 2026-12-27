@@ -37,9 +37,9 @@ export default function BulkAccessUpload() {
   const downloadTemplate = () => {
     const csvContent = [
       'full_name,email,post,designation,assigned_building',
-      'Dr. Amit Verma,Head of Department,Energy Manager,ENG',
-      'Priya Singh,Lab Coordinator,Operations Staff,SVH',
-      'Prof. Rohit Sharma,Faculty Member,Read-only User,LAW',
+      'Alex Example,alex@example.com,Head of Department,Energy Manager,All',
+      'Taylor Example,taylor@example.com,Lab Coordinator,Operations Staff,All',
+      'Jordan Example,jordan@example.com,Faculty Member,Read-only User,All',
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });

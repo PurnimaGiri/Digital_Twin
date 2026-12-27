@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Bell,
   Zap,
@@ -22,6 +22,7 @@ import {
 } from '../lib/dashboardData';
 
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
 
 export default function EnergyMindDashboard({
   userName = 'User',
@@ -35,6 +36,7 @@ export default function EnergyMindDashboard({
   setSelectedBuilding,
   assignedBuilding = 'All',
 }) {
+  const { organizationLabel, organizationId, campusRevision } = useAuth();
   const [timeRange, setTimeRange] = useState('Last 24 hours');
   const timeRangeRef = useRef('Last 24 hours');
   const [currentTime, setCurrentTime] = useState('');
@@ -83,9 +85,18 @@ export default function EnergyMindDashboard({
     let mounted = true;
 
     const fetchAlertCount = async () => {
+      if (!organizationId) {
+        if (mounted) {
+          setActiveAlertCount(0);
+          setMetrics((previous) => ({ ...previous, activeAlertsCount: 0 }));
+        }
+        return;
+      }
+
       const { count, error } = await supabase
         .from('alerts')
-        .select('*', { count: 'exact', head: true })
+        .select('id', { count: 'exact', head: true })
+        .eq('organization_id', organizationId)
         .eq('status', 'active');
 
       if (error) {
@@ -103,7 +114,7 @@ export default function EnergyMindDashboard({
     fetchAlertCount();
 
     const channel = supabase
-      .channel('dashboard-alert-count')
+      .channel(`dashboard-alert-count-${organizationId || 'none'}`)
       .on(
         'postgres_changes',
         {
@@ -119,7 +130,7 @@ export default function EnergyMindDashboard({
       mounted = false;
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [organizationId]);
   const loadMetrics = useCallback(async (period = timeRangeRef.current) => {
     if (isFetchingRef.current) return;
     isFetchingRef.current = true;
@@ -134,7 +145,7 @@ export default function EnergyMindDashboard({
       };
 
       const hours = periodHours[period] || 24;
-      const data = await fetchPeriodMetrics(hours);
+      const data = await fetchPeriodMetrics(hours, organizationId);
 
       if (data) {
         setMetrics({
@@ -165,12 +176,12 @@ export default function EnergyMindDashboard({
       setIsLoading(false);
       isFetchingRef.current = false;
     }
-  }, []);
+  }, [organizationId]);
   const loadOperationalLists = useCallback(async () => {
     try {
       const [latestAlerts, latestRecommendations] = await Promise.all([
-        fetchActiveAlerts(),
-        fetchRecommendations(),
+        fetchActiveAlerts(organizationId),
+        fetchRecommendations(organizationId),
       ]);
 
       setAlerts(latestAlerts);
@@ -178,7 +189,7 @@ export default function EnergyMindDashboard({
     } catch (error) {
       console.error('Operational data error:', error);
     }
-  }, []);
+  }, [organizationId]);
   const triggerRefresh = useCallback(() => {
     loadMetrics(timeRangeRef.current);
     loadOperationalLists();
@@ -229,7 +240,7 @@ export default function EnergyMindDashboard({
       }
       supabase.removeChannel(channel);
     };
-  }, [triggerRefresh]);
+  }, [campusRevision, triggerRefresh]);
 
   const getInitials = (name) => {
     if (!name) return 'U';
@@ -267,7 +278,7 @@ export default function EnergyMindDashboard({
       doc.setFontSize(8.5);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(148, 163, 184);
-      doc.text('IILM UNIVERSITY • GREATER NOIDA', 14, 21);
+      doc.text(organizationLabel, 14, 21);
 
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(8);
@@ -431,6 +442,16 @@ export default function EnergyMindDashboard({
       : metrics.buildingSnapshots.filter(
           (building) => building.code === selectedBuilding
         );
+  useEffect(() => {
+    if (
+      selectedBuilding !== 'All' &&
+      !metrics.buildingSnapshots.some((building) => building.code === selectedBuilding) &&
+      typeof setSelectedBuilding === 'function'
+    ) {
+      setSelectedBuilding('All');
+    }
+  }, [metrics.buildingSnapshots, selectedBuilding, setSelectedBuilding]);
+  const buildings = metrics.buildingSnapshots || [];
 
   const visibleAlerts =
     selectedBuilding === 'All'
@@ -467,9 +488,11 @@ export default function EnergyMindDashboard({
               className="appearance-none bg-slate-50 border border-slate-300 rounded-lg pl-3 pr-8 py-1.5 text-xs sm:text-sm font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
             >
               <option value="All">All buildings</option>
-              <option value="SVH">SVH</option>
-              <option value="ENG">Engineering Block</option>
-              <option value="LAW">Law Block</option>
+              {buildings.map((building) => (
+                <option key={building.code} value={building.code}>
+                  {building.name || building.code}
+                </option>
+              ))}
             </select>
 
             <ChevronDown className="w-4 h-4 text-slate-500 absolute right-2 top-2.5 pointer-events-none" />
@@ -526,13 +549,14 @@ export default function EnergyMindDashboard({
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
           <div>
             <p className="text-[10px] sm:text-xs font-bold tracking-wider text-blue-600 uppercase mb-1">
-              IILM UNIVERSITY • GREATER NOIDA
+              {organizationLabel}
             </p>
             <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
               Campus Overview
             </h1>
             <p className="text-slate-500 text-xs sm:text-sm mt-1">
-              Campus-wide live KPIs across all 3 buildings, with a building-wise performance breakdown.
+              Campus-wide live KPIs across all {buildings.length}{' '}
+              {buildings.length === 1 ? 'building' : 'buildings'}, with a building-wise performance breakdown.
             </p>
           </div>
 

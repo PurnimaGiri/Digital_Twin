@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Lightbulb,
   Zap,
@@ -14,12 +14,38 @@ import {
   Building2,
   RefreshCw,
   ShieldAlert,
+  Sparkles,
+  Box,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  analyzeOrganizationTelemetry,
+  fetchOrganizationTelemetryContext,
+  getCurrentReadingSummary,
+  simulateOrganizationTelemetry,
+} from '../lib/telemetryAiEngine';
 
-export default function RecommendationsView({ userName = 'User' }) {
+export default function RecommendationsView({
+  organizationId: providedOrganizationId,
+  setActiveNav,
+  setSelectedBuilding,
+}) {
+  const {
+    organizationLabel,
+    organizationId: authOrganizationId,
+    campusRevision,
+  } = useAuth();
+  const organizationId = providedOrganizationId || authOrganizationId;
   const [recommendations, setRecommendations] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isScanning, setIsScanning] = useState(false);
+  const [isSimulating, setIsSimulating] = useState(false);
+  const [hasTelemetry, setHasTelemetry] = useState(false);
+  const [hasRooms, setHasRooms] = useState(false);
+  const [organizationRoomIds, setOrganizationRoomIds] = useState([]);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [notice, setNotice] = useState('');
   const [filterType, setFilterType] = useState('All');
   const [filterStatus, setFilterStatus] = useState('All');
   const [actionLoadingId, setActionLoadingId] = useState(null);
@@ -28,45 +54,52 @@ export default function RecommendationsView({ userName = 'User' }) {
   const fetchRecommendations = useCallback(async () => {
     try {
       setIsLoading(true);
+      setErrorMessage('');
+      if (!organizationId) {
+        setRecommendations([]);
+        setOrganizationRoomIds([]);
+        setHasRooms(false);
+        setHasTelemetry(false);
+        return;
+      }
+
+      const { buildings, floors, rooms, readings } =
+        await fetchOrganizationTelemetryContext(organizationId);
+      const roomIds = rooms.map((room) => room.id);
+      setOrganizationRoomIds(roomIds);
+      setHasRooms(roomIds.length > 0);
+      setHasTelemetry(readings.length > 0);
+      if (!roomIds.length) {
+        setRecommendations([]);
+        return;
+      }
 
       const { data: recRows, error: recError } = await supabase
         .from('recommendations')
         .select('*')
+        .in('room_id', roomIds)
         .order('created_at', { ascending: false })
         .limit(150);
 
       if (recError) throw recError;
 
-      const roomIds = [...new Set((recRows || []).map((r) => r.room_id).filter(Boolean))];
       const alertIds = [...new Set((recRows || []).map((r) => r.alert_id).filter(Boolean))];
 
-      const [roomsRes, alertsRes] = await Promise.all([
-        roomIds.length
-          ? supabase.from('Rooms').select('id, room_no, floor_id').in('id', roomIds)
-          : Promise.resolve({ data: [] }),
-        alertIds.length
-          ? supabase
-              .from('alerts')
-              .select('id, alert_type, severity, status')
-              .in('id', alertIds)
-          : Promise.resolve({ data: [] }),
-      ]);
+      const alertsRes = alertIds.length
+        ? await supabase
+            .from('alerts')
+            .select('id, alert_type, severity, status')
+            .eq('organization_id', organizationId)
+            .in('id', alertIds)
+            .in('room_id', roomIds)
+        : { data: [], error: null };
+      if (alertsRes.error) throw alertsRes.error;
 
-      const roomRows = roomsRes.data || [];
-      const floorIds = [...new Set(roomRows.map((r) => r.floor_id).filter(Boolean))];
-      const { data: floorRows } = floorIds.length
-        ? await supabase.from('Floors').select('id, name, building_id').in('id', floorIds)
-        : { data: [] };
-
-      const buildingIds = [...new Set((floorRows || []).map((f) => f.building_id).filter(Boolean))];
-      const { data: buildingRows } = buildingIds.length
-        ? await supabase.from('buildings').select('id, name, code').in('id', buildingIds)
-        : { data: [] };
-
-      const roomMap = new Map(roomRows.map((r) => [r.id, r]));
-      const floorMap = new Map((floorRows || []).map((f) => [f.id, f]));
-      const buildingMap = new Map((buildingRows || []).map((b) => [b.id, b]));
-      const alertMap = new Map((alertsRes.data || []).map((a) => [a.id, a]));
+      const roomMap = new Map(rooms.map((room) => [room.id, room]));
+      const floorMap = new Map(floors.map((floor) => [floor.id, floor]));
+      const buildingMap = new Map(buildings.map((building) => [building.id, building]));
+      const alertMap = new Map((alertsRes.data || []).map((alert) => [alert.id, alert]));
+      const readingMap = new Map(readings.map((reading) => [reading.room_id, reading]));
 
       const enriched = (recRows || []).map((item) => {
         const room = roomMap.get(item.room_id);
@@ -75,44 +108,96 @@ export default function RecommendationsView({ userName = 'User' }) {
 
         return {
           ...item,
-          buildingName: building?.name || 'IILM Campus',
-          floorName: floor?.name || '',
+          buildingName: building?.name || building?.code || 'Building',
+          buildingCode: building?.code || null,
+          floorName: floor?.name || `Floor ${floor?.floor_number ?? ''}`.trim(),
           roomNo: room?.room_no || '',
           sourceAlert: item.alert_id ? alertMap.get(item.alert_id) : null,
+          currentReading: getCurrentReadingSummary(
+            item.alert_id ? alertMap.get(item.alert_id)?.alert_type : '',
+            readingMap.get(item.room_id)
+          ),
         };
       });
 
       setRecommendations(enriched);
     } catch (err) {
-      console.error('Error fetching recommendations:', err.message);
+      console.error('Error fetching organization recommendations:', err.message);
+      setErrorMessage(err.message || 'Unable to load recommendations.');
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [organizationId]);
 
   useEffect(() => {
     fetchRecommendations();
 
+    const scheduleRefresh = () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      debounceRef.current = setTimeout(fetchRecommendations, 1200);
+    };
     const channel = supabase
-      .channel('public:recommendations_view')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'recommendations' },
-        () => {
-          if (debounceRef.current) clearTimeout(debounceRef.current);
-          debounceRef.current = setTimeout(fetchRecommendations, 1200);
-        }
-      )
+      .channel(`organization-recommendations-${organizationId || 'none'}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'recommendations' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'telemetry_readings' }, scheduleRefresh)
       .subscribe();
 
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
       supabase.removeChannel(channel);
     };
-  }, [fetchRecommendations]);
+  }, [fetchRecommendations, organizationId, campusRevision]);
+
+  const handleRunAiScan = async () => {
+    try {
+      setIsScanning(true);
+      setErrorMessage('');
+      const result = await analyzeOrganizationTelemetry(organizationId);
+      setNotice(
+        `AI Scan complete: ${result.alertsCreated} new alert${result.alertsCreated === 1 ? '' : 's'} ` +
+        `and ${result.recommendationsCreated} recommendation${result.recommendationsCreated === 1 ? '' : 's'}.`
+      );
+      await fetchRecommendations();
+    } catch (error) {
+      console.error('Manual organization AI Scan failed:', error);
+      setErrorMessage(error.message || 'AI Scan could not be completed.');
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleSimulateReadings = async () => {
+    try {
+      setIsSimulating(true);
+      setErrorMessage('');
+      const insertedCount = await simulateOrganizationTelemetry(organizationId);
+      const result = await analyzeOrganizationTelemetry(organizationId);
+      setNotice(
+        `Simulated ${insertedCount} room reading${insertedCount === 1 ? '' : 's'}; ` +
+        `generated ${result.alertsCreated} alert${result.alertsCreated === 1 ? '' : 's'} and ` +
+        `${result.recommendationsCreated} recommendation${result.recommendationsCreated === 1 ? '' : 's'}.`
+      );
+      await fetchRecommendations();
+    } catch (error) {
+      console.error('Organization telemetry simulation failed:', error);
+      setErrorMessage(error.message || 'Live readings could not be simulated.');
+    } finally {
+      setIsSimulating(false);
+    }
+  };
+
+  const handleViewInTwin = (buildingCode) => {
+    if (buildingCode) setSelectedBuilding?.(buildingCode);
+    setActiveNav?.('Building');
+  };
 
   const handleStatusChange = async (id, newStatus) => {
     try {
+      const recommendation = recommendations.find((item) => item.id === id);
+      if (!recommendation || !organizationRoomIds.includes(recommendation.room_id)) {
+        throw new Error('This recommendation is not part of the current organization.');
+      }
       setActionLoadingId(id);
       const { error } = await supabase.rpc('set_recommendation_status', {
         p_recommendation_id: id,
@@ -192,7 +277,7 @@ export default function RecommendationsView({ userName = 'User' }) {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <p className="text-[10px] sm:text-xs font-bold tracking-wider text-blue-600 uppercase mb-1">
-              IILM UNIVERSITY • GREATER NOIDA
+              {organizationLabel}
             </p>
             <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
               Prescriptive Decision Support
@@ -203,6 +288,15 @@ export default function RecommendationsView({ userName = 'User' }) {
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
+            <button
+              type="button"
+              onClick={handleRunAiScan}
+              disabled={isScanning || !organizationId}
+              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+            >
+              <Sparkles className={`h-4 w-4 ${isScanning ? 'animate-pulse' : ''}`} />
+              {isScanning ? 'Scanning…' : 'Run AI Scan'}
+            </button>
             <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 text-xs shadow-sm">
               <Filter className="w-3.5 h-3.5 text-slate-400" />
               <select
@@ -234,6 +328,17 @@ export default function RecommendationsView({ userName = 'User' }) {
             </div>
           </div>
         </div>
+
+        {errorMessage && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+            {errorMessage}
+          </div>
+        )}
+        {notice && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+            {notice}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
@@ -272,6 +377,24 @@ export default function RecommendationsView({ userName = 'User' }) {
             <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center text-slate-500 text-sm">
               Loading recommendations...
             </div>
+          ) : !hasTelemetry && !errorMessage ? (
+            <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center text-slate-500 text-sm">
+              <div className="space-y-3">
+                <p>
+                  No telemetry readings yet for this organization.
+                  {!hasRooms && ' Add rooms before simulating readings.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleSimulateReadings}
+                  disabled={isSimulating || !hasRooms}
+                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  {isSimulating ? 'Simulating…' : 'Simulate Live Readings'}
+                </button>
+              </div>
+            </div>
           ) : filtered.length === 0 ? (
             <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center text-slate-500 text-sm">
               No recommendations found matching current filters.
@@ -305,13 +428,16 @@ export default function RecommendationsView({ userName = 'User' }) {
                       {item.sourceAlert && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded-full">
                           <ShieldAlert className="w-3 h-3" />
-                          ALT-{String(item.sourceAlert.id).padStart(4, '0')} · {item.sourceAlert.alert_type}
+                          ALT-{String(item.sourceAlert.id).padStart(4, '0')} · {String(item.sourceAlert.alert_type || '').replace(/_/g, ' ')}
                         </span>
                       )}
                     </div>
 
-                    <p className="text-xs text-slate-600 leading-relaxed">
+                    <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line">
                       {item.description}
+                    </p>
+                    <p className="text-[11px] font-medium text-slate-700">
+                      Current reading: {item.currentReading}
                     </p>
 
                     <div className="flex items-center gap-4 text-[11px] text-slate-400 pt-0.5 flex-wrap">
@@ -334,6 +460,15 @@ export default function RecommendationsView({ userName = 'User' }) {
                 </div>
 
                 <div className="flex items-center gap-2 self-end md:self-center shrink-0 border-t md:border-t-0 pt-3 md:pt-0 border-slate-100 w-full md:w-auto justify-end">
+                  <button
+                    type="button"
+                    onClick={() => handleViewInTwin(item.buildingCode)}
+                    disabled={!item.buildingCode}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Box className="h-3.5 w-3.5" />
+                    View in 3D Twin
+                  </button>
                   {item.status === 'pending' && (
                     <>
                       <button
