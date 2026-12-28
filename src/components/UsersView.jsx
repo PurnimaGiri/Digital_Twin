@@ -6,22 +6,16 @@ import {
   BarChart3,
   Eye,
   Plus,
-  Search,
-  ChevronDown,
   Bell,
-  X,
-  UserPlus,
-  Trash2,
   RefreshCw,
   MailCheck,
-  Building2,
-  Upload,
-  Download,
   FileSpreadsheet,
   Lock,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import UsersTable from './users/UsersTable';
+import UsersModals from './users/UsersModals';
 
 function getInviteClient() {
   return createClient(supabase.supabaseUrl, supabase.supabaseKey, {
@@ -506,14 +500,14 @@ export default function UsersView({
 
   return (
     <div className="flex-1 p-4 sm:p-8 bg-slate-50 text-slate-900 overflow-y-auto h-full space-y-6 font-sans">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 sm:gap-3 border-b border-slate-200 pb-4">
         <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
           <span>CampusTwin</span>
           <span>/</span>
           <span className="text-slate-900 font-bold">Users &amp; Role Access</span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <span className="text-xs text-slate-600 font-mono font-semibold bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
             Updated {currentTime24 || '00:00:00'}
           </span>
@@ -541,7 +535,7 @@ export default function UsersView({
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 sm:gap-3">
         <div>
           <p className="text-[10px] sm:text-xs font-bold tracking-wider text-blue-600 uppercase mb-1">
             {organizationLabel}
@@ -554,7 +548,7 @@ export default function UsersView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 self-start sm:self-auto flex-wrap">
+        <div className="flex items-center gap-2 sm:gap-3 self-start sm:self-auto flex-wrap">
           <button
             onClick={loadUsers}
             className="p-2.5 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-slate-600 shadow-sm cursor-pointer"
@@ -611,7 +605,7 @@ export default function UsersView({
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs text-slate-500 font-medium">Total users</p>
@@ -657,429 +651,45 @@ export default function UsersView({
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row items-center gap-3">
-          <div className="relative flex-1 w-full">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Search by name, email, post, or designation..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-4 py-2 text-xs font-medium text-slate-800 outline-none focus:border-blue-500 focus:bg-white transition"
-            />
-          </div>
+      <UsersTable
+        filteredUsers={filteredUsers}
+        isLoading={isLoading}
+        buildings={buildings}
+        searchTerm={searchTerm}
+        setSearchTerm={setSearchTerm}
+        buildingFilter={buildingFilter}
+        setBuildingFilter={setBuildingFilter}
+        statusFilter={statusFilter}
+        setStatusFilter={setStatusFilter}
+        designationPermissions={DESIGNATION_PERMISSIONS}
+        getInitials={getInitials}
+        formatLastLogin={formatLastLogin}
+        canManageUsers={canManageUsers}
+        handleResendVerification={handleResendVerification}
+        handleOpenEditModal={handleOpenEditModal}
+        handleDeleteUser={handleDeleteUser}
+      />
 
-          <div className="relative w-full sm:w-auto">
-            <select
-              value={buildingFilter}
-              onChange={(e) => setBuildingFilter(e.target.value)}
-              className="w-full appearance-none bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-8 py-2 text-xs font-medium text-slate-700 outline-none cursor-pointer"
-            >
-              <option value="All">All building scopes</option>
-              {buildings.map((building) => (
-                <option key={building.code} value={building.code}>
-                  {building.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
-          </div>
-
-          <div className="relative w-full sm:w-auto">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full appearance-none bg-slate-50 border border-slate-200 rounded-xl pl-3 pr-8 py-2 text-xs font-medium text-slate-700 outline-none cursor-pointer"
-            >
-              <option value="All">All statuses</option>
-              <option value="Active">Active (Verified)</option>
-              <option value="Pending">Pending Verification</option>
-              <option value="Inactive">Inactive</option>
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs min-w-[780px]">
-            <thead className="bg-slate-50/70 border-b border-slate-200 font-bold text-slate-500 uppercase tracking-wider">
-              <tr>
-                <th className="py-3 px-6">USER</th>
-                <th className="py-3 px-4">POST &amp; DESIGNATION</th>
-                <th className="py-3 px-4">BUILDING SCOPE</th>
-                <th className="py-3 px-4">VERIFICATION STATUS</th>
-                <th className="py-3 px-4">LAST LOGIN</th>
-                <th className="py-3 px-6 text-right">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700 font-medium">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-400">
-                    <RefreshCw className="w-5 h-5 animate-spin mx-auto text-blue-600 mb-2" />
-                    Loading authorized users from Supabase...
-                  </td>
-                </tr>
-              ) : filteredUsers.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-400">
-                    No users found matching filter criteria.
-                  </td>
-                </tr>
-              ) : (
-                filteredUsers.map((user) => {
-                  const badgeStyle =
-                    DESIGNATION_PERMISSIONS[user.designation]?.badge ||
-                    'bg-slate-100 text-slate-700 border-slate-200';
-                  const buildingName =
-                    user.assigned_building === 'All'
-                      ? 'All Campus Buildings'
-                      : buildings.find(
-                          (building) => building.code === user.assigned_building
-                        )?.name || user.assigned_building;
-
-                  return (
-                    <tr key={user.id} className="hover:bg-slate-50/80 transition">
-                      <td className="py-4 px-6">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-full bg-blue-100 text-blue-800 font-bold flex items-center justify-center text-xs shrink-0">
-                            {getInitials(user.full_name)}
-                          </div>
-                          <div>
-                            <p className="font-bold text-slate-900">{user.full_name}</p>
-                            <p className="text-[11px] text-slate-400">{user.email}</p>
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="py-4 px-4">
-                        <p className="font-bold text-slate-800">{user.post || 'Staff'}</p>
-                        <span
-                          className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeStyle}`}
-                        >
-                          {user.designation}
-                        </span>
-                      </td>
-
-                      <td className="py-4 px-4">
-                        <span className="inline-flex items-center gap-1.5 text-slate-700 font-semibold">
-                          <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                          {buildingName}
-                        </span>
-                      </td>
-
-                      <td className="py-4 px-4">
-                        <span
-                          className={`inline-block px-2.5 py-1 rounded-md text-[11px] font-bold ${
-                            user.status === 'Active'
-                              ? 'bg-emerald-50 text-emerald-600'
-                              : user.status === 'Pending'
-                              ? 'bg-amber-50 text-amber-600'
-                              : 'bg-slate-100 text-slate-500'
-                          }`}
-                        >
-                          {user.status === 'Pending' ? 'Pending Email Verification' : user.status}
-                        </span>
-                      </td>
-
-                      <td className="py-4 px-4 text-slate-500">
-                        {formatLastLogin(user.last_login_at)}
-                      </td>
-
-                      <td className="py-4 px-6 text-right">
-                        {canManageUsers ? (
-                          <div className="flex items-center justify-end gap-3">
-                            {user.status === 'Pending' && (
-                              <button
-                                onClick={() => handleResendVerification(user.email)}
-                                className="text-amber-600 hover:text-amber-800 font-semibold cursor-pointer text-xs"
-                              >
-                                Resend OTP
-                              </button>
-                            )}
-                            <button
-                              onClick={() => handleOpenEditModal(user)}
-                              className="text-blue-600 hover:text-blue-800 font-semibold cursor-pointer text-xs"
-                            >
-                              Edit post &amp; role
-                            </button>
-                            <button
-                              onClick={() => handleDeleteUser(user)}
-                              className="text-slate-400 hover:text-red-600 p-1 cursor-pointer"
-                              title="Remove user"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">Read-only</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {isModalOpen && canManageUsers && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-blue-600" />
-                {editingUser ? 'Edit User Post & Designation' : 'Invite New Campus User'}
-              </h3>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveUser} className="mt-4 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Full Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formData.full_name}
-                  onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
-                  placeholder="e.g. Dr. Ananya Roy"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  University Email
-                </label>
-                <input
-                  type="email"
-                  required
-                  disabled={Boolean(editingUser)}
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="name@example.com"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium outline-none focus:border-blue-500 disabled:opacity-60"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  University Post / Title
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formData.post}
-                  onChange={(e) => setFormData({ ...formData, post: e.target.value })}
-                  placeholder="e.g. Dean of Engineering, Lab In-Charge, Maintenance Head"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  System Designation (Controls Dashboard Access)
-                </label>
-                <select
-                  value={formData.designation}
-                  onChange={(e) => setFormData({ ...formData, designation: e.target.value })}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium outline-none"
-                >
-                  <option value="Facility Administrator">Facility Administrator</option>
-                  <option value="Energy Manager">Energy Manager</option>
-                  <option value="Operations Staff">Operations Staff</option>
-                  <option value="Read-only User">Read-only User</option>
-                </select>
-                <p className="text-[11px] text-blue-600 mt-1">
-                  {DESIGNATION_PERMISSIONS[formData.designation]?.accessSummary}
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Assigned Building Scope
-                </label>
-                <select
-                  value={formData.assigned_building}
-                  onChange={(e) =>
-                    setFormData({ ...formData, assigned_building: e.target.value })
-                  }
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium outline-none"
-                >
-                  <option value="All">All Campus Buildings</option>
-                  {buildings.map((building) => (
-                    <option key={building.code} value={building.code}>
-                      {building.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {editingUser && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Account Status
-                  </label>
-                  <select
-                    value={formData.status}
-                    onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium outline-none"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Pending">Pending</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
-                </div>
-              )}
-
-              <div className="pt-3 flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="flex-1 py-2.5 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-60"
-                >
-                  {isSaving
-                    ? 'Processing...'
-                    : editingUser
-                    ? 'Save Post & Role'
-                    : 'Send Invite Link'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {isBulkModalOpen && canManageUsers && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <FileSpreadsheet className="w-5 h-5 text-blue-600" />
-                  Bulk User Provisioning (CSV)
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Upload a CSV to invite multiple staff members with roles and building scopes at once.
-                </p>
-              </div>
-              <button
-                onClick={() => setIsBulkModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl p-3">
-              <div className="text-xs text-slate-600">
-                <span className="font-bold text-slate-800">CSV Columns:</span>{' '}
-                <code className="text-blue-600 font-semibold">
-                  full_name, email, post, designation, assigned_building
-                </code>
-              </div>
-              <button
-                type="button"
-                onClick={handleDownloadCsvTemplate}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700 cursor-pointer shrink-0 ml-2"
-              >
-                <Download className="w-3.5 h-3.5 text-blue-600" />
-                Template
-              </button>
-            </div>
-
-            <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-6 bg-slate-50/60 hover:bg-blue-50/30 transition cursor-pointer">
-              <Upload className="w-6 h-6 text-blue-600 mb-2" />
-              <span className="text-xs font-bold text-slate-800">
-                Click to select .CSV file
-              </span>
-              <span className="text-[11px] text-slate-500 mt-1">
-                Preview all rows before sending verification OTPs
-              </span>
-              <input
-                type="file"
-                accept=".csv"
-                disabled={isBulkUploading}
-                onChange={handleBulkCsvSelect}
-                className="hidden"
-              />
-            </label>
-
-            {bulkError && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
-                {bulkError}
-              </div>
-            )}
-
-            {bulkPreviewRows.length > 0 && (
-              <div className="space-y-2">
-                <p className="text-xs font-bold text-slate-800">
-                  Preview ({bulkPreviewRows.length} users ready to provision):
-                </p>
-                <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
-                      <tr>
-                        <th className="py-2 px-3">Name</th>
-                        <th className="py-2 px-3">Email</th>
-                        <th className="py-2 px-3">Designation</th>
-                        <th className="py-2 px-3">Building</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {bulkPreviewRows.map((row, idx) => (
-                        <tr key={idx}>
-                          <td className="py-1.5 px-3">{row.full_name}</td>
-                          <td className="py-1.5 px-3 font-medium">{row.email}</td>
-                          <td className="py-1.5 px-3">{row.designation}</td>
-                          <td className="py-1.5 px-3">{row.assigned_building}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            <div className="pt-2 flex gap-3">
-              <button
-                type="button"
-                onClick={() => setIsBulkModalOpen(false)}
-                disabled={isBulkUploading}
-                className="flex-1 py-2.5 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isBulkUploading || bulkPreviewRows.length === 0}
-                onClick={handleConfirmBulkProvision}
-                className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {isBulkUploading
-                  ? 'Provisioning Users...'
-                  : `Grant Access (${bulkPreviewRows.length})`}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <UsersModals
+        isModalOpen={isModalOpen}
+        canManageUsers={canManageUsers}
+        editingUser={editingUser}
+        setIsModalOpen={setIsModalOpen}
+        handleSaveUser={handleSaveUser}
+        formData={formData}
+        setFormData={setFormData}
+        designationPermissions={DESIGNATION_PERMISSIONS}
+        buildings={buildings}
+        isSaving={isSaving}
+        isBulkModalOpen={isBulkModalOpen}
+        setIsBulkModalOpen={setIsBulkModalOpen}
+        handleDownloadCsvTemplate={handleDownloadCsvTemplate}
+        isBulkUploading={isBulkUploading}
+        handleBulkCsvSelect={handleBulkCsvSelect}
+        bulkError={bulkError}
+        bulkPreviewRows={bulkPreviewRows}
+        handleConfirmBulkProvision={handleConfirmBulkProvision}
+      />
     </div>
   );
 }
