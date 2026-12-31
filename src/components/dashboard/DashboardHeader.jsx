@@ -1,4 +1,4 @@
-import { Bell, ChevronDown, FileText, LogOut } from 'lucide-react';
+import { Bell, ChevronDown, FileText } from 'lucide-react';
 
 function getInitials(name) {
   if (!name) return 'U';
@@ -15,7 +15,6 @@ export default function DashboardHeader({
   assignedBuilding,
   buildings,
   currentTime,
-  onSignOut,
   selectedBuilding,
   setActiveNav,
   setSelectedBuilding,
@@ -86,16 +85,6 @@ export default function DashboardHeader({
               </div>
             </div>
 
-            {onSignOut && (
-              <button
-                onClick={onSignOut}
-                title="Sign Out"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Sign out</span>
-              </button>
-            )}
           </div>
         </div>
     </header>
@@ -103,7 +92,7 @@ export default function DashboardHeader({
 }
 
 export function DashboardOverviewHeader({
-  campusName,
+  organizationLabel,
   buildings,
   timeRange,
   setTimeRange,
@@ -114,7 +103,7 @@ export function DashboardOverviewHeader({
     <div className="flex flex-col md:flex-row md:flex-wrap md:items-start justify-between gap-2 sm:gap-3">
           <div>
             <p className="text-[10px] sm:text-xs font-bold tracking-wider text-blue-600 uppercase mb-1">
-              {campusName}
+              {organizationLabel}
             </p>
             <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">
               Campus Overview

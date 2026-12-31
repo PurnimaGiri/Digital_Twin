@@ -1,7 +1,9 @@
 import { supabase } from './supabase';
-import { fetchOrganizationCampus } from './organizationData';
+import {
+  fetchLatestTelemetryReadings,
+  fetchOrganizationCampus,
+} from './organizationData';
 
-const TELEMETRY_PAGE_SIZE = 1000;
 const scansInFlight = new Map();
 const queuedScans = new Set();
 
@@ -34,33 +36,10 @@ function displayNumber(value, decimals = 2) {
     : number.toFixed(decimals).replace(/0+$/, '').replace(/\.$/, '');
 }
 
-async function fetchLatestOrganizationReadings(roomIds) {
-  if (!roomIds.length) return [];
-
-  const latestByRoom = new Map();
-  for (let offset = 0; latestByRoom.size < roomIds.length; offset += TELEMETRY_PAGE_SIZE) {
-    const { data, error } = await supabase
-      .from('telemetry_readings')
-      .select('id, room_id, occupancy, temperature, humidity, co2, energy_kw, recorded_at')
-      .in('room_id', roomIds)
-      .order('recorded_at', { ascending: false })
-      .range(offset, offset + TELEMETRY_PAGE_SIZE - 1);
-    if (error) throw error;
-
-    (data || []).forEach((reading) => {
-      if (!latestByRoom.has(reading.room_id)) {
-        latestByRoom.set(reading.room_id, reading);
-      }
-    });
-    if (!data || data.length < TELEMETRY_PAGE_SIZE) break;
-  }
-  return Array.from(latestByRoom.values());
-}
-
 export async function fetchOrganizationTelemetryContext(organizationId) {
   const campus = await fetchOrganizationCampus(organizationId);
   const roomIds = campus.rooms.map((room) => room.id);
-  const readings = await fetchLatestOrganizationReadings(roomIds);
+  const readings = await fetchLatestTelemetryReadings(roomIds);
   return { ...campus, readings };
 }
 

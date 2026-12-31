@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { normalizeBuildingScope } from '../config/navigation';
+import { invalidateOrganizationCampusCache } from '../lib/organizationData';
 
 const AuthContext = createContext(null);
 
@@ -40,12 +41,25 @@ export function AuthProvider({ children }) {
   }, []);
 
   const refreshCampus = useCallback(() => {
+    invalidateOrganizationCampusCache();
     setCampusRevision((revision) => revision + 1);
   }, []);
 
   const completePasswordSetup = useCallback(() => {
     setPasswordSetupRequired(false);
   }, []);
+
+  const organizationName = [
+    organization?.name,
+    organization?.slug,
+    organization?.org_name,
+    organization?.organization_name,
+    currentUser?.user_metadata?.org_name,
+  ].find((value) => typeof value === 'string' && value.trim())?.trim() || 'CampusTwin';
+  const organizationLocation = [
+    organization?.city,
+    organization?.location,
+  ].find((value) => typeof value === 'string' && value.trim())?.trim();
 
   const validateUserProfile = useCallback(async (user) => {
     try {
@@ -112,26 +126,27 @@ export function AuthProvider({ children }) {
 
       profile.assigned_building = normalizeBuildingScope(profile.assigned_building);
 
-      let userOrganization = null;
-      if (profile.organization_id) {
-        const { data, error: organizationError } = await supabase
-          .from('organizations')
-          .select('*')
-          .eq('id', profile.organization_id)
-          .maybeSingle();
+      const organizationRequest = profile.organization_id
+        ? supabase
+            .from('organizations')
+            .select('id, name, slug')
+            .eq('id', profile.organization_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null });
+      const [organizationResult] = await Promise.all([
+        organizationRequest,
+        checkOnboardingStatus(profile, user.email),
+      ]);
+      const userOrganization = organizationResult.data;
 
-        if (organizationError) {
-          console.error('Failed to load organization details:', organizationError);
-        } else {
-          userOrganization = data;
-        }
+      if (organizationResult.error) {
+        console.error('Failed to load organization details:', organizationResult.error);
       }
 
       setCurrentUser(user);
       setCurrentProfile(profile);
       setOrganization(userOrganization);
       setAuthError('');
-      await checkOnboardingStatus(profile, user.email);
       return true;
     } catch (err) {
       await supabase.auth.signOut();
@@ -213,14 +228,7 @@ export function AuthProvider({ children }) {
     refreshCampus,
     passwordSetupRequired,
     completePasswordSetup,
-    organizationLabel: [
-      organization?.name ||
-        organization?.org_name ||
-        organization?.organization_name ||
-        currentUser?.user_metadata?.org_name ||
-        'Your Campus',
-      organization?.city || organization?.location,
-    ]
+    organizationLabel: [organizationName, organizationLocation]
       .filter(Boolean)
       .join(' • '),
     organizationId: currentProfile?.organization_id || null,

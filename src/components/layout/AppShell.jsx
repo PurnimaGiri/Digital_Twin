@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo } from 'react';
-import { Menu } from 'lucide-react';
+import { lazy, Suspense, useState, useEffect, useMemo, useCallback } from 'react';
+import { Menu, MessageCircle, X } from 'lucide-react';
 import EnergyMindDashboard from '../dashboard';
 import BuildingView from '../BuildingView';
 import AlertsView from '../AlertsView';
@@ -20,6 +20,31 @@ import { supabase } from '../../lib/supabase';
 import { analyzeOrganizationTelemetry } from '../../lib/telemetryAiEngine';
 import Sidebar from './Sidebar';
 
+const CampusChatbot = lazy(() => import('../CampusChatbot'));
+
+function mergeRows(previousRows = [], nextRows = []) {
+  const previousById = new Map(previousRows.map((row) => [row.id, row]));
+  return nextRows.map((row) => {
+    const previous = previousById.get(row.id);
+    const merged = { ...previous, ...row };
+    if (row.latestReading === null && previous?.latestReading) {
+      merged.latestReading = previous.latestReading;
+    }
+    return merged;
+  });
+}
+
+function mergeCampusData(previous, next) {
+  if (!previous) return next;
+  return {
+    ...previous,
+    ...next,
+    buildings: mergeRows(previous.buildings, next.buildings),
+    floors: mergeRows(previous.floors, next.floors),
+    rooms: mergeRows(previous.rooms, next.rooms),
+  };
+}
+
 export default function AppShell() {
   const { currentUser, currentProfile, organizationId, signOut } = useAuth();
   const activeAlertCount = useAlertCount(currentUser?.id, organizationId);
@@ -32,7 +57,15 @@ export default function AppShell() {
       ? currentProfile?.assigned_building
       : 'All'
   );
+  const [analyticsRoomRequest, setAnalyticsRoomRequest] = useState(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [assistantData, setAssistantData] = useState({
+    organizationId: null,
+    campusData: null,
+    alerts: [],
+  });
+  const [chatbotRequested, setChatbotRequested] = useState(false);
+  const [chatbotOpen, setChatbotOpen] = useState(false);
 
   const userName = currentProfile?.full_name || currentUser?.email || 'User';
   const userDesignation = currentProfile?.designation || 'Read-only User';
@@ -87,10 +120,37 @@ export default function AppShell() {
     }
   }, [allowedNavItems, activeNav]);
 
-  const handleBuildingChange = (nextBldg) => {
+  const handleBuildingChange = useCallback((nextBldg) => {
     if (isBuildingLocked) return;
     setSelectedBuilding(nextBldg);
-  };
+  }, [isBuildingLocked]);
+
+  const handleAnalyticsRoomOpen = useCallback((buildingCode, roomId) => {
+    handleBuildingChange(buildingCode);
+    setAnalyticsRoomRequest({ roomId });
+    setActiveNav('Building');
+  }, [handleBuildingChange]);
+
+  const clearAnalyticsRoomRequest = useCallback(() => {
+    setAnalyticsRoomRequest(null);
+  }, []);
+
+  const handleAssistantDataChange = useCallback((sourceOrganizationId, update) => {
+    if (!sourceOrganizationId) return;
+    setAssistantData((previous) => {
+      const current =
+        previous.organizationId === sourceOrganizationId
+          ? previous
+          : { organizationId: sourceOrganizationId, campusData: null, alerts: [] };
+      return {
+        ...current,
+        campusData: update.campusData
+          ? mergeCampusData(current.campusData, update.campusData)
+          : current.campusData,
+        alerts: update.alerts ?? current.alerts,
+      };
+    });
+  }, []);
 
   return (
     <div className="flex h-screen w-full overflow-x-hidden overflow-y-hidden bg-slate-50 font-sans">
@@ -135,6 +195,9 @@ export default function AppShell() {
             setSelectedBuilding={handleBuildingChange}
             assignedBuilding={assignedBuilding}
             organizationId={organizationId}
+            requestedRoomId={analyticsRoomRequest?.roomId}
+            onRoomRequestHandled={clearAnalyticsRoomRequest}
+            onAssistantDataChange={handleAssistantDataChange}
           />
         )}
         {activeNav === 'Alerts' && (
@@ -145,6 +208,7 @@ export default function AppShell() {
             organizationId={organizationId}
             setActiveNav={setActiveNav}
             setSelectedBuilding={handleBuildingChange}
+            onAssistantDataChange={handleAssistantDataChange}
           />
         )}
         {activeNav === 'Recommendations' && (
@@ -163,6 +227,7 @@ export default function AppShell() {
             assignedBuilding={assignedBuilding}
             organizationId={organizationId}
             setActiveNav={setActiveNav}
+            onOpenRoom={handleAnalyticsRoomOpen}
           />
         )}
         {activeNav === 'Reports' && (
@@ -190,13 +255,14 @@ export default function AppShell() {
             userName={userName}
             userRole={userDesignation}
             userEmail={currentUser?.email || ''}
+            activeAlertCount={activeAlertCount}
             organizationId={organizationId}
-            onSignOut={signOut}
             activeNav={activeNav}
             setActiveNav={setActiveNav}
             selectedBuilding={selectedBuilding}
             setSelectedBuilding={handleBuildingChange}
             assignedBuilding={assignedBuilding}
+            onAssistantDataChange={handleAssistantDataChange}
           />
         )}
 
@@ -214,6 +280,41 @@ export default function AppShell() {
           }}
         />
       </main>
+      {chatbotRequested && (
+        <Suspense fallback={null}>
+          <CampusChatbot
+            key={organizationId}
+            campusData={
+              assistantData.organizationId === organizationId
+                ? assistantData.campusData
+                : null
+            }
+            alerts={
+              assistantData.organizationId === organizationId
+                ? assistantData.alerts
+                : []
+            }
+            isOpen={chatbotOpen}
+            onClose={() => setChatbotOpen(false)}
+          />
+        </Suspense>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          if (!chatbotRequested) setChatbotRequested(true);
+          setChatbotOpen((open) => !open);
+        }}
+        aria-label={chatbotOpen ? 'Close CampusTwin Assistant' : 'Open CampusTwin Assistant'}
+        aria-expanded={chatbotOpen}
+        className="fixed bottom-5 right-5 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-cyan-700 text-white shadow-lg shadow-cyan-900/20 transition hover:scale-105 hover:bg-cyan-800 focus:outline-none focus:ring-4 focus:ring-cyan-200"
+      >
+        {chatbotOpen ? (
+          <X className="h-6 w-6" aria-hidden="true" />
+        ) : (
+          <MessageCircle className="h-6 w-6" aria-hidden="true" />
+        )}
+      </button>
     </div>
   );
 }

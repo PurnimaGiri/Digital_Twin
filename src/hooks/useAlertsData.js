@@ -10,6 +10,7 @@ export default function useAlertsData(organizationId, campusRevision) {
   const [loading, setLoading] = useState(true);
   const [hasTelemetry, setHasTelemetry] = useState(false);
   const [hasRooms, setHasRooms] = useState(false);
+  const [assistantCampusData, setAssistantCampusData] = useState(null);
   const [organizationRoomIds, setOrganizationRoomIds] = useState([]);
   const [errorMessage, setErrorMessage] = useState('');
   const debounceRef = useRef(null);
@@ -22,12 +23,21 @@ export default function useAlertsData(organizationId, campusRevision) {
         setOrganizationRoomIds([]);
         setHasRooms(false);
         setHasTelemetry(false);
+        setAssistantCampusData(null);
         return;
       }
 
       const campus = await fetchOrganizationTelemetryContext(organizationId);
       const { buildings, floors, rooms, readings } = campus;
       const roomIds = rooms.map((room) => room.id);
+      const readingMap = new Map(readings.map((reading) => [reading.room_id, reading]));
+      setAssistantCampusData({
+        ...campus,
+        rooms: rooms.map((room) => ({
+          ...room,
+          latestReading: readingMap.get(room.id) || null,
+        })),
+      });
       setOrganizationRoomIds(roomIds);
       setHasRooms(roomIds.length > 0);
       setHasTelemetry(readings.length > 0);
@@ -63,8 +73,6 @@ export default function useAlertsData(organizationId, campusRevision) {
       const roomMap = new Map(rooms.map((item) => [item.id, item]));
       const floorMap = new Map(floors.map((item) => [item.id, item]));
       const buildingMap = new Map(buildings.map((item) => [item.id, item]));
-      const readingMap = new Map(readings.map((reading) => [reading.room_id, reading]));
-
       const mappedAlerts = (alertRows || []).map((item) => {
         const room = roomMap.get(item.room_id);
         const floor = room ? floorMap.get(room.floor_id) : null;
@@ -125,6 +133,7 @@ export default function useAlertsData(organizationId, campusRevision) {
 
   return {
     alerts,
+    assistantCampusData,
     errorMessage,
     hasRooms,
     hasTelemetry,

@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
-import { useThree } from '@react-three/fiber';
+import { useEffect, useMemo, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
+import * as THREE from 'three';
 import { getRoomStatus } from './buildingUtils';
 
 export function CameraReset({ viewMode }) {
@@ -28,10 +29,15 @@ export function DetailedBuilding({
   onDoubleClick,
   baseColor = '#94a3b8',
   floorsCount = 2,
+  occupancy = 0,
+  entranceSign = 1,
 }) {
   const [w, h, d] = size;
-  const glassColor = isSelected ? '#60a5fa' : '#38bdf8';
+  const glassColor = isSelected ? '#60a5fa' : '#7ca5a5';
   const mainColor = isSelected ? '#2563eb' : baseColor;
+  const floorHeight = h / Math.max(1, floorsCount);
+  const entranceZ = entranceSign * (d / 2 + 0.4);
+  const windowGlow = Math.min(0.18, Math.max(0.015, occupancy / 180));
 
   return (
     <group
@@ -53,40 +59,85 @@ export function DetailedBuilding({
         <boxGeometry args={[w + 0.2, 0.2, d + 0.2]} />
         <meshStandardMaterial color="#334155" roughness={0.3} />
       </mesh>
+      <mesh position={[0, h + 0.22, 0]}>
+        <boxGeometry args={[w + 0.42, 0.12, d + 0.42]} />
+        <meshStandardMaterial color="#64736f" roughness={0.72} />
+      </mesh>
       <mesh position={[0, 0.1, 0]}>
         <boxGeometry args={[w + 0.3, 0.2, d + 0.3]} />
         <meshStandardMaterial color="#cbd5e1" roughness={0.8} />
       </mesh>
       {Array.from({ length: Math.max(1, floorsCount) }).map((_, index) => {
-        const floorY = (h / Math.max(1, floorsCount)) * (index + 0.5);
+        const floorY = floorHeight * (index + 0.5);
         return (
           <group key={index} position={[0, floorY, 0]}>
             <mesh position={[0, 0, d / 2 + 0.02]}>
-              <planeGeometry args={[w * 0.85, (h / floorsCount) * 0.5]} />
+              <planeGeometry args={[w * 0.84, floorHeight * 0.52]} />
               <meshStandardMaterial
                 color={glassColor}
                 roughness={0.1}
                 metalness={0.8}
                 transparent
-                opacity={0.85}
+                opacity={0.78}
+                emissive="#d4b77a"
+                emissiveIntensity={windowGlow}
               />
             </mesh>
             <mesh position={[0, 0, -d / 2 - 0.02]} rotation={[0, Math.PI, 0]}>
-              <planeGeometry args={[w * 0.85, (h / floorsCount) * 0.5]} />
+              <planeGeometry args={[w * 0.84, floorHeight * 0.52]} />
               <meshStandardMaterial
                 color={glassColor}
                 roughness={0.1}
                 metalness={0.8}
                 transparent
-                opacity={0.85}
+                opacity={0.78}
+                emissive="#d4b77a"
+                emissiveIntensity={windowGlow}
               />
             </mesh>
+            <mesh position={[0, -floorHeight / 2, 0]}>
+              <boxGeometry args={[w + 0.12, 0.08, d + 0.12]} />
+              <meshStandardMaterial color="#d1d5cd" roughness={0.62} />
+            </mesh>
+            {Array.from({ length: 4 }).map((__, mullionIndex) => {
+              const x = ((mullionIndex - 1.5) * w * 0.84) / 4;
+              return (
+                <group key={mullionIndex}>
+                  <mesh position={[x, 0, d / 2 + 0.04]}>
+                    <boxGeometry args={[0.035, floorHeight * 0.52, 0.035]} />
+                    <meshStandardMaterial color="#64736f" metalness={0.45} />
+                  </mesh>
+                  <mesh position={[x, 0, -d / 2 - 0.04]}>
+                    <boxGeometry args={[0.035, floorHeight * 0.52, 0.035]} />
+                    <meshStandardMaterial color="#64736f" metalness={0.45} />
+                  </mesh>
+                </group>
+              );
+            })}
           </group>
         );
       })}
-      <mesh position={[0, 0.4, d / 2 + 0.4]} castShadow>
+      <mesh position={[0, 0.4, entranceZ]} castShadow>
         <boxGeometry args={[w * 0.3, 0.1, 0.8]} />
-        <meshStandardMaterial color="#1e293b" />
+        <meshStandardMaterial color="#a8a99d" roughness={0.6} />
+      </mesh>
+      <mesh position={[0, 0.24, entranceSign * (d / 2 + 0.06)]}>
+        <boxGeometry args={[w * 0.3, 0.42, 0.08]} />
+        <meshStandardMaterial color="#52615d" roughness={0.5} />
+      </mesh>
+      {[[-w * 0.22, 0.09], [w * 0.22, 0.09]].map(([x, z]) => (
+        <mesh key={x} position={[x, h + 0.42, z]}>
+          <boxGeometry args={[0.38, 0.34, 0.32]} />
+          <meshStandardMaterial color="#727a73" roughness={0.8} />
+        </mesh>
+      ))}
+      <mesh position={[0, h + 0.31, -d * 0.16]} rotation={[-0.12, 0.12, 0]}>
+        <boxGeometry args={[w * 0.28, 0.07, d * 0.38]} />
+        <meshStandardMaterial color="#58665e" roughness={0.42} metalness={0.3} />
+      </mesh>
+      <mesh position={[0, 1.35, entranceSign * (d / 2 + 0.42)]} castShadow>
+        <boxGeometry args={[w * 0.36, 0.12, 0.92]} />
+        <meshStandardMaterial color="#87938a" roughness={0.65} />
       </mesh>
     </group>
   );
@@ -153,7 +204,12 @@ export function ExplodedBuildingFloors({
                 </mesh>
               );
             })}
-            <Html position={[5.4, 0.5, 0]} center distanceFactor={18}>
+            <Html
+              position={[5.4, 0.5, 0]}
+              center
+              distanceFactor={18}
+              zIndexRange={[10, 0]}
+            >
               <button
                 type="button"
                 onClick={(e) => {
@@ -283,7 +339,12 @@ export function Classroom3DScene({
                 </group>
               );
             })}
-            <Html position={[0, 1.65, 0]} center distanceFactor={16}>
+            <Html
+              position={[0, 1.65, 0]}
+              center
+              distanceFactor={16}
+              zIndexRange={[10, 0]}
+            >
               <button
                 type="button"
                 onClick={(e) => {
@@ -316,7 +377,7 @@ export function FloatingTag({ position, name, stats, isSelected, onClick, isAler
       center
       distanceFactor={24}
       occlude={false}
-      zIndexRange={[1000, 0]}
+      zIndexRange={[10, 0]}
       style={{ pointerEvents: 'auto' }}
     >
       <button
@@ -352,20 +413,437 @@ export function FloatingTag({ position, name, stats, isSelected, onClick, isAler
   );
 }
 
-export function CampusGround() {
+const setInstancedTransforms = (mesh, items) => {
+  if (!mesh) return;
+  const transform = new THREE.Object3D();
+  items.forEach(({ position, scale = [1, 1, 1], rotation = 0 }, index) => {
+    transform.position.set(...position);
+    transform.scale.set(...scale);
+    transform.rotation.set(0, rotation, 0);
+    transform.updateMatrix();
+    mesh.setMatrixAt(index, transform.matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+};
+
+function CampusProps({ layout }) {
+  const treeTrunks = useRef();
+  const treeCanopies = useRef();
+  const treeTops = useRef();
+  const bushes = useRef();
+  const benchSeats = useRef();
+  const benchBacks = useRef();
+  const benchLegs = useRef();
+  const lampPosts = useRef();
+  const lampHeads = useRef();
+  const parkingLines = useRef();
+
+  const props = useMemo(() => {
+    const trees = [];
+    for (let offset = -20; offset <= 20; offset += 10) {
+      trees.push([-26, offset], [26, offset], [offset, -26], [offset, 26]);
+    }
+
+    const gardens = [-1, 1].flatMap((xDirection) =>
+      [-1, 1].map((zDirection) => [
+        layout.centerX + xDirection * 2.65,
+        layout.centerZ + zDirection * 2.65,
+      ])
+    );
+    const bushPositions = gardens.flatMap(([x, z]) => [
+      [x - 0.28, z],
+      [x + 0.28, z - 0.18],
+      [x + 0.08, z + 0.28],
+    ]);
+    const benches = [-1, 1].flatMap((xDirection) =>
+      [-1, 1].map((zDirection) => ({
+        x: layout.centerX + xDirection * 2.35,
+        z: layout.centerZ + zDirection * 1.45,
+        rotation: xDirection === zDirection ? 0 : Math.PI,
+      }))
+    );
+    const lamps = [
+      [layout.centerX - 3.8, layout.centerZ - 3.8],
+      [layout.centerX + 3.8, layout.centerZ - 3.8],
+      [layout.centerX - 3.8, layout.centerZ + 3.8],
+      [layout.centerX + 3.8, layout.centerZ + 3.8],
+      [-22, -18],
+      [22, -18],
+      [-22, 18],
+      [22, 18],
+    ].filter(([x, z]) =>
+      layout.buildings.every(
+        (building) =>
+          Math.abs(x - building.x) > building.width / 2 + 1.5 ||
+          Math.abs(z - building.z) > building.depth / 2 + 1.5
+      )
+    );
+
+    return {
+      trunks: trees.map(([x, z]) => ({
+        position: [x, 0.7, z],
+        scale: [0.28, 1.4, 0.28],
+      })),
+      canopies: trees.map(([x, z]) => ({
+        position: [x, 1.65, z],
+        scale: [0.92, 0.9, 0.92],
+      })),
+      treeTops: trees.map(([x, z]) => ({
+        position: [x, 2.35, z],
+        scale: [0.68, 0.72, 0.68],
+      })),
+      bushes: bushPositions.map(([x, z]) => ({
+        position: [x, 0.18, z],
+        scale: [0.5, 0.42, 0.5],
+      })),
+      benchSeats: benches.map(({ x, z, rotation }) => ({
+        position: [x, 0.32, z],
+        scale: [1.35, 0.12, 0.42],
+        rotation,
+      })),
+      benchBacks: benches.map(({ x, z, rotation }) => ({
+        position: [x, 0.72, z - 0.18],
+        scale: [1.35, 0.62, 0.1],
+        rotation,
+      })),
+      benchLegs: benches.flatMap(({ x, z }) => [
+        { position: [x - 0.48, 0.15, z], scale: [0.1, 0.3, 0.1] },
+        { position: [x + 0.48, 0.15, z], scale: [0.1, 0.3, 0.1] },
+      ]),
+      lampPosts: lamps.map(([x, z]) => ({
+        position: [x, 1.65, z],
+        scale: [0.09, 3.3, 0.09],
+      })),
+      lampHeads: lamps.map(([x, z]) => ({
+        position: [x, 3.35, z],
+        scale: [0.28, 0.18, 0.28],
+      })),
+      parkingLines: Array.from({ length: 7 }, (_, index) => ({
+        position: [-21 + index * 1.7, -0.01, 30],
+        scale: [0.035, 0.01, 4.4],
+      })),
+    };
+  }, [layout]);
+
+  useEffect(() => {
+    setInstancedTransforms(treeTrunks.current, props.trunks);
+    setInstancedTransforms(treeCanopies.current, props.canopies);
+    setInstancedTransforms(treeTops.current, props.treeTops);
+    setInstancedTransforms(bushes.current, props.bushes);
+    setInstancedTransforms(benchSeats.current, props.benchSeats);
+    setInstancedTransforms(benchBacks.current, props.benchBacks);
+    setInstancedTransforms(benchLegs.current, props.benchLegs);
+    setInstancedTransforms(lampPosts.current, props.lampPosts);
+    setInstancedTransforms(lampHeads.current, props.lampHeads);
+    setInstancedTransforms(parkingLines.current, props.parkingLines);
+  }, [props]);
+
   return (
-    <group position={[0, -0.05, 0]}>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+    <>
+      <instancedMesh
+        ref={treeTrunks}
+        args={[undefined, undefined, props.trunks.length]}
+        castShadow
+      >
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#78634b" roughness={0.9} />
+      </instancedMesh>
+      <instancedMesh
+        ref={treeCanopies}
+        args={[undefined, undefined, props.canopies.length]}
+        castShadow
+      >
+        <coneGeometry args={[0.86, 1, 6]} />
+        <meshStandardMaterial color="#687e62" roughness={0.9} />
+      </instancedMesh>
+      <instancedMesh
+        ref={treeTops}
+        args={[undefined, undefined, props.treeTops.length]}
+        castShadow
+      >
+        <coneGeometry args={[0.78, 1, 6]} />
+        <meshStandardMaterial color="#778d6c" roughness={0.9} />
+      </instancedMesh>
+      <instancedMesh ref={bushes} args={[undefined, undefined, props.bushes.length]} castShadow>
+        <icosahedronGeometry args={[0.55, 0]} />
+        <meshStandardMaterial color="#718569" roughness={0.95} />
+      </instancedMesh>
+      <instancedMesh
+        ref={benchSeats}
+        args={[undefined, undefined, props.benchSeats.length]}
+        castShadow
+      >
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#806d55" roughness={0.82} />
+      </instancedMesh>
+      <instancedMesh
+        ref={benchBacks}
+        args={[undefined, undefined, props.benchBacks.length]}
+        castShadow
+      >
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#806d55" roughness={0.82} />
+      </instancedMesh>
+      <instancedMesh
+        ref={benchLegs}
+        args={[undefined, undefined, props.benchLegs.length]}
+        castShadow
+      >
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#505d59" metalness={0.25} roughness={0.7} />
+      </instancedMesh>
+      <instancedMesh
+        ref={lampPosts}
+        args={[undefined, undefined, props.lampPosts.length]}
+        castShadow
+      >
+        <cylinderGeometry args={[0.06, 0.1, 1, 6]} />
+        <meshStandardMaterial color="#59635f" metalness={0.5} roughness={0.55} />
+      </instancedMesh>
+      <instancedMesh ref={lampHeads} args={[undefined, undefined, props.lampHeads.length]}>
+        <sphereGeometry args={[0.5, 6, 4]} />
+        <meshStandardMaterial
+          color="#d4cda9"
+          emissive="#c4b987"
+          emissiveIntensity={0.16}
+        />
+      </instancedMesh>
+      <instancedMesh
+        ref={parkingLines}
+        args={[undefined, undefined, props.parkingLines.length]}
+      >
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#e4e0cf" roughness={0.9} />
+      </instancedMesh>
+    </>
+  );
+}
+
+export function CampusWalkers({ buildings }) {
+  const bodies = useRef();
+  const heads = useRef();
+  const transform = useMemo(() => new THREE.Object3D(), []);
+  const routes = useMemo(() => {
+    if (buildings.length < 2) return [];
+
+    const zPositions = [...new Set(buildings.map((building) => building.z))];
+    const centerZ = zPositions.length % 2 ? 5 : 0;
+
+    return buildings.map((building, index) => {
+      const nextBuilding = buildings[(index + 1) % buildings.length];
+      const entranceZ = (item) =>
+        item.z +
+        Math.sign(centerZ - item.z) * (item.depth / 2 + 0.72);
+      const points = [
+        [building.x, entranceZ(building)],
+        [building.x, centerZ],
+        [nextBuilding.x, centerZ],
+        [nextBuilding.x, entranceZ(nextBuilding)],
+      ];
+      const segments = [];
+      let totalLength = 0;
+
+      for (let pointIndex = 0; pointIndex < points.length - 1; pointIndex += 1) {
+        const start = points[pointIndex];
+        const end = points[pointIndex + 1];
+        const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
+        if (length === 0) continue;
+        segments.push({ start, end, length, startDistance: totalLength });
+        totalLength += length;
+      }
+
+      return { segments, totalLength };
+    }).filter((route) => route.totalLength > 0);
+  }, [buildings]);
+  const walkerCount = routes.length
+    ? Math.min(36, Math.max(6, buildings.length * 3))
+    : 0;
+  const shirtColors = useMemo(() => {
+    const palette = ['#416b8a', '#8a594e', '#687b4e', '#765d88', '#b0783f', '#3f7b76'];
+    return Array.from({ length: walkerCount }, (_, index) => palette[index % palette.length]);
+  }, [walkerCount]);
+
+  useEffect(() => {
+    if (!bodies.current) return;
+    shirtColors.forEach((color, index) => {
+      bodies.current.setColorAt(index, new THREE.Color(color));
+    });
+    if (bodies.current.instanceColor) {
+      bodies.current.instanceColor.needsUpdate = true;
+    }
+  }, [shirtColors]);
+
+  useFrame(({ clock }) => {
+    if (!bodies.current || !heads.current) return;
+    const walkersPerRoute = Math.ceil(walkerCount / routes.length);
+
+    for (let walkerIndex = 0; walkerIndex < walkerCount; walkerIndex += 1) {
+      const routeIndex = walkerIndex % routes.length;
+      const route = routes[routeIndex];
+      const slot = Math.floor(walkerIndex / routes.length);
+      let distance =
+        (clock.elapsedTime * 1.1 +
+          (slot / walkersPerRoute) * route.totalLength) %
+        route.totalLength;
+      let segment = route.segments[route.segments.length - 1];
+      for (let segmentIndex = 0; segmentIndex < route.segments.length; segmentIndex += 1) {
+        const candidate = route.segments[segmentIndex];
+        if (distance <= candidate.startDistance + candidate.length) {
+          segment = candidate;
+          break;
+        }
+      }
+
+      const progress = (distance - segment.startDistance) / segment.length;
+      const x = segment.start[0] + (segment.end[0] - segment.start[0]) * progress;
+      const z = segment.start[1] + (segment.end[1] - segment.start[1]) * progress;
+      const facing = Math.atan2(
+        segment.end[0] - segment.start[0],
+        segment.end[1] - segment.start[1]
+      );
+      const bob = Math.sin(clock.elapsedTime * 8 + walkerIndex) * 0.025;
+
+      transform.position.set(x, 0.29 + bob, z);
+      transform.rotation.set(0, facing, 0);
+      transform.scale.set(1, 1, 1);
+      transform.updateMatrix();
+      bodies.current.setMatrixAt(walkerIndex, transform.matrix);
+      transform.position.set(x, 0.69 + bob, z);
+      transform.scale.set(0.78, 0.78, 0.78);
+      transform.updateMatrix();
+      heads.current.setMatrixAt(walkerIndex, transform.matrix);
+    }
+    bodies.current.instanceMatrix.needsUpdate = true;
+    heads.current.instanceMatrix.needsUpdate = true;
+  });
+
+  if (!walkerCount) return null;
+
+  return (
+    <>
+      <instancedMesh ref={bodies} args={[undefined, undefined, walkerCount]} castShadow>
+        <capsuleGeometry args={[0.16, 0.32, 3, 6]} />
+        <meshStandardMaterial color="#ffffff" roughness={0.78} />
+      </instancedMesh>
+      <instancedMesh ref={heads} args={[undefined, undefined, walkerCount]} castShadow>
+        <sphereGeometry args={[0.15, 7, 5]} />
+        <meshStandardMaterial color="#c39473" roughness={0.88} />
+      </instancedMesh>
+    </>
+  );
+}
+
+export function CampusEnvironment({ layout }) {
+  return (
+    <>
+      <CampusGround layout={layout} />
+      <CampusProps layout={layout} />
+    </>
+  );
+}
+
+export function AlertBeacon({ position }) {
+  const outerRing = useRef();
+  const innerRing = useRef();
+
+  useFrame(({ clock }) => {
+    const pulse = (Math.sin(clock.elapsedTime * 2.8) + 1) / 2;
+    if (outerRing.current) {
+      outerRing.current.scale.setScalar(0.82 + pulse * 0.42);
+      outerRing.current.material.opacity = 0.26 + pulse * 0.28;
+    }
+    if (innerRing.current) {
+      innerRing.current.scale.setScalar(0.74 + (1 - pulse) * 0.22);
+      innerRing.current.material.opacity = 0.5 - pulse * 0.2;
+    }
+  });
+
+  return (
+    <group position={position}>
+      <mesh ref={outerRing} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.72, 0.82, 28]} />
+        <meshBasicMaterial color="#ef4444" transparent depthWrite={false} />
+      </mesh>
+      <mesh
+        ref={innerRing}
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, 0.015, 0]}
+      >
+        <ringGeometry args={[0.42, 0.5, 28]} />
+        <meshBasicMaterial color="#f87171" transparent depthWrite={false} />
+      </mesh>
+    </group>
+  );
+}
+
+export function CampusGround({
+  layout = { centerX: 0, centerZ: 0, buildings: [] },
+}) {
+  return (
+    <group>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.06, 0]} receiveShadow>
         <planeGeometry args={[70, 70]} />
-        <meshStandardMaterial color="#f1f5f9" roughness={0.8} />
+        <meshStandardMaterial color="#9eaa8f" roughness={0.98} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]}>
-        <planeGeometry args={[14, 45]} />
-        <meshStandardMaterial color="#cbd5e1" roughness={0.6} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.035, -24]}>
+        <planeGeometry args={[52, 4]} />
+        <meshStandardMaterial color="#46504e" roughness={0.92} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
-        <planeGeometry args={[45, 14]} />
-        <meshStandardMaterial color="#cbd5e1" roughness={0.6} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.035, 24]}>
+        <planeGeometry args={[52, 4]} />
+        <meshStandardMaterial color="#46504e" roughness={0.92} />
+      </mesh>
+      {[-24, 24].map((x) => (
+        <mesh
+          key={x}
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[x, -0.035, 0]}
+        >
+          <planeGeometry args={[4, 52]} />
+          <meshStandardMaterial color="#46504e" roughness={0.92} />
+        </mesh>
+      ))}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.022, layout.centerZ]}>
+        <planeGeometry args={[51, 1.8]} />
+        <meshStandardMaterial color="#c5c6b8" roughness={0.9} />
+      </mesh>
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[layout.centerX, -0.021, 0]}
+      >
+        <planeGeometry args={[1.8, 51]} />
+        <meshStandardMaterial color="#c5c6b8" roughness={0.9} />
+      </mesh>
+      {layout.buildings.map((building) => {
+        const entranceZ =
+          building.z +
+          Math.sign(layout.centerZ - building.z) * (building.depth / 2 + 0.72);
+        const pathLength = Math.abs(layout.centerZ - entranceZ);
+        return (
+          <mesh
+            key={building.code}
+            rotation={[-Math.PI / 2, 0, 0]}
+            position={[
+              building.x,
+              -0.018,
+              (layout.centerZ + entranceZ) / 2,
+            ]}
+          >
+            <planeGeometry args={[1.35, Math.max(0.1, pathLength)]} />
+            <meshStandardMaterial color="#c5c6b8" roughness={0.9} />
+          </mesh>
+        );
+      })}
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[layout.centerX, -0.016, layout.centerZ]}
+      >
+        <planeGeometry args={[6.5, 6.5]} />
+        <meshStandardMaterial color="#d0d0c4" roughness={0.84} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-16, -0.034, 30]}>
+        <planeGeometry args={[14, 8]} />
+        <meshStandardMaterial color="#46504e" roughness={0.92} />
       </mesh>
     </group>
   );

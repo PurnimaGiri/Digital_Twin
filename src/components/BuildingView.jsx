@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useBuildingCampusData } from '../hooks/useBuildingCampusData';
+import useAlertsData from '../hooks/useAlertsData';
 import {
   formatTimeAgo,
   getRoomStatus,
@@ -27,7 +28,9 @@ import {
   ExplodedBuildingFloors,
   Classroom3DScene,
   FloatingTag,
-  CampusGround,
+  CampusEnvironment,
+  CampusWalkers,
+  AlertBeacon,
 } from './building/BuildingScene3D';
 import {
   MetricCell,
@@ -41,6 +44,9 @@ export default function BuildingView({
   setSelectedBuilding,
   assignedBuilding = 'All',
   organizationId,
+  requestedRoomId,
+  onRoomRequestHandled,
+  onAssistantDataChange,
 }) {
   const { organizationLabel, campusRevision } = useAuth();
   const {
@@ -51,6 +57,7 @@ export default function BuildingView({
     lastUpdated,
     loadAllCampusData,
   } = useBuildingCampusData(organizationId, campusRevision);
+  const { alerts } = useAlertsData(organizationId, campusRevision);
   const isBuildingLocked = Boolean(assignedBuilding && assignedBuilding !== 'All');
   const [selectedFloorId, setSelectedFloorId] = useState(null);
   const [selectedRoomId, setSelectedRoomId] = useState(null);
@@ -65,6 +72,39 @@ export default function BuildingView({
     alerts: true,
   });
   const campusBuildings = campusData.buildings;
+  const assistantCampusData = useMemo(() => {
+    const latestRooms = new Map(
+      Object.values(allSnapshots).flatMap((snapshot) =>
+        snapshot.rooms.map((room) => [room.id, room])
+      )
+    );
+    return {
+      ...campusData,
+      rooms: campusData.rooms.map((room) => ({
+        ...room,
+        latestReading: latestRooms.get(room.id)?.latestReading || null,
+      })),
+    };
+  }, [allSnapshots, campusData]);
+
+  useEffect(() => {
+    if (assistantCampusData.buildings.length) {
+      onAssistantDataChange?.(organizationId, {
+        campusData: assistantCampusData,
+        alerts,
+      });
+    }
+  }, [alerts, assistantCampusData, onAssistantDataChange, organizationId]);
+
+  const activeAlertBuildings = useMemo(
+    () =>
+      new Set(
+        alerts
+          .filter((alert) => alert.status === 'active' && alert.buildingCode)
+          .map((alert) => alert.buildingCode)
+      ),
+    [alerts]
+  );
   const requestedBuilding = isBuildingLocked ? assignedBuilding : selectedBuilding;
   const activeBuilding = isBuildingLocked
     ? requestedBuilding
@@ -90,6 +130,19 @@ export default function BuildingView({
     });
   }, [activeBuilding, floors, rooms]);
 
+  useEffect(() => {
+    if (!requestedRoomId) return;
+    const requestedRoom = rooms.find(
+      (room) => String(room.id) === String(requestedRoomId)
+    );
+    if (!requestedRoom) return;
+
+    setSelectedFloorId(requestedRoom.floor_id);
+    setSelectedRoomId(requestedRoom.id);
+    setSceneLevel('room3d');
+    onRoomRequestHandled?.();
+  }, [onRoomRequestHandled, requestedRoomId, rooms]);
+
   const campusStats = useMemo(() => {
     const mapped = {};
     campusBuildings.forEach((building) => {
@@ -107,6 +160,34 @@ export default function BuildingView({
     });
     return mapped;
   }, [allSnapshots, campusBuildings]);
+
+  const campusLayout = useMemo(() => {
+    const columns = Math.ceil(Math.sqrt(campusBuildings.length));
+    const rows = columns ? Math.ceil(campusBuildings.length / columns) : 0;
+    const centerX = columns % 2 ? 5 : 0;
+    const centerZ = rows % 2 ? 5 : 0;
+
+    return {
+      centerX,
+      centerZ,
+      buildings: campusBuildings.map((campusBuilding, index) => {
+        const column = index % columns;
+        const row = Math.floor(index / columns);
+        const snapshot = allSnapshots[campusBuilding.code];
+        const floorCount = snapshot?.floors.length || 1;
+        return {
+          code: campusBuilding.code,
+          x: (column - (columns - 1) / 2) * 10,
+          z: (row - (rows - 1) / 2) * 10,
+          width: 4 + Math.min(snapshot?.rooms.length || 0, 20) * 0.08,
+          depth: 3.5,
+          height: Math.max(2.2, Math.min(5, floorCount * 0.8)),
+          floorsCount: floorCount,
+          occupancy: campusStats[campusBuilding.code]?.occupancy || 0,
+        };
+      }),
+    };
+  }, [allSnapshots, campusBuildings, campusStats]);
 
   const currentFloor =
     floors.find((floor) => floor.id === selectedFloorId) || floors[0] || null;
@@ -417,6 +498,8 @@ export default function BuildingView({
                 <Canvas
                   shadows
                   camera={{ position: [20, 20, 20], fov: 40 }}
+                  dpr={[1, 1.5]}
+                  frameloop="always"
                   style={{ width: '100%', height: '100%' }}
                 >
                   <CameraReset viewMode={sceneLevel} />
@@ -425,27 +508,17 @@ export default function BuildingView({
                     position={[25, 35, 25]}
                     intensity={1.3}
                     castShadow
-                    shadow-mapSize-width={2048}
-                    shadow-mapSize-height={2048}
+                    shadow-mapSize-width={1024}
+                    shadow-mapSize-height={1024}
                   />
                   <pointLight position={[-15, 15, -15]} intensity={0.4} />
 
                   <Suspense fallback={null}>
                     {sceneLevel === 'campus' && (
                       <>
-                        <CampusGround />
                         {layers.buildings &&
                           campusBuildings.map((campusBuilding, index) => {
-                            const columns = Math.ceil(Math.sqrt(campusBuildings.length));
-                            const rows = Math.ceil(campusBuildings.length / columns);
-                            const column = index % columns;
-                            const row = Math.floor(index / columns);
-                            const x = (column - (columns - 1) / 2) * 10;
-                            const z = (row - (rows - 1) / 2) * 10;
-                            const snapshot = allSnapshots[campusBuilding.code];
-                            const floorCount = snapshot?.floors.length || 1;
-                            const width = 4 + Math.min(snapshot?.rooms.length || 0, 20) * 0.08;
-                            const height = Math.max(2.2, Math.min(5, floorCount * 0.8));
+                            const layout = campusLayout.buildings[index];
                             const buildingColor = ['#64748b', '#475569', '#6b7280', '#52525b'][
                               index % 4
                             ];
@@ -453,9 +526,11 @@ export default function BuildingView({
                             return (
                               <group key={campusBuilding.id}>
                                 <DetailedBuilding
-                                  position={[x, 0, z]}
-                                  size={[width, height, 3.5]}
-                                  floorsCount={floorCount}
+                                  position={[layout.x, 0, layout.z]}
+                                  size={[layout.width, layout.height, layout.depth]}
+                                  floorsCount={layout.floorsCount}
+                                  occupancy={layout.occupancy}
+                                  entranceSign={campusLayout.centerZ > layout.z ? 1 : -1}
                                   baseColor={get3DBuildingColor(
                                     campusBuilding.code,
                                     buildingColor
@@ -468,13 +543,28 @@ export default function BuildingView({
                                     handleBuildingChange(campusBuilding.code, true)
                                   }
                                 />
+                                {layers.alerts &&
+                                  activeAlertBuildings.has(campusBuilding.code) && (
+                                    <AlertBeacon
+                                      position={[
+                                        layout.x,
+                                        layout.height + 0.42,
+                                        layout.z,
+                                      ]}
+                                    />
+                                  )}
                                 <FloatingTag
-                                  position={[x, height + 0.8, z]}
+                                  position={[
+                                    layout.x,
+                                    layout.height + 0.8,
+                                    layout.z,
+                                  ]}
                                   name={campusBuilding.name || campusBuilding.code}
                                   stats={formatBuildingTagStats(campusBuilding.code)}
                                   isAlert={
                                     layers.alerts &&
-                                    campusStats[campusBuilding.code]?.hasCriticalAlert
+                                    (activeAlertBuildings.has(campusBuilding.code) ||
+                                      campusStats[campusBuilding.code]?.hasCriticalAlert)
                                   }
                                   isSelected={activeBuilding === campusBuilding.code}
                                   disabled={
@@ -488,6 +578,8 @@ export default function BuildingView({
                               </group>
                             );
                           })}
+                        <CampusEnvironment layout={campusLayout} />
+                        <CampusWalkers buildings={campusLayout.buildings} />
                       </>
                     )}
 

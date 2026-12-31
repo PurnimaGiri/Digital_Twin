@@ -1,21 +1,14 @@
 import {
   Clock,
   RefreshCw,
-  SlidersHorizontal,
-  Thermometer,
   TrendingUp,
-  Wind,
-  Zap,
+  ArrowUpRight,
+  Sparkles,
+  TriangleAlert,
 } from 'lucide-react';
 
 export function AnalyticsChart({
   metricConfig,
-  showOccupancyOverlay,
-  showMainChartControls,
-  setChartMetricMode,
-  chartMetricMode,
-  setShowOccupancyOverlay,
-  setShowMainChartControls,
   pointsFormatted,
   isLoading,
   rooms,
@@ -24,7 +17,8 @@ export function AnalyticsChart({
   plotLeft,
   plotRight,
   plotTop,
-  maxPrimaryVal,
+  maxPowerVal,
+  maxOccupancyVal,
   areaPath,
   occupancyPath,
   primaryPath,
@@ -34,100 +28,28 @@ export function AnalyticsChart({
   labelStep,
 }) {
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-blue-600" />
-              <h2 className="text-base font-bold text-slate-900">{metricConfig.title}</h2>
-            </div>
-            <div className="flex items-center gap-4 text-xs text-slate-500 mt-1">
-              <span className="flex items-center gap-1.5">
-                <span
-                  className="w-2.5 h-2.5 rounded-full"
-                  style={{ backgroundColor: metricConfig.color }}
-                />
-                Primary ({metricConfig.unit})
-              </span>
-              {showOccupancyOverlay && (
-                <span className="flex items-center gap-1.5">
-                  <span className="w-4 border-t-2 border-dashed border-emerald-500" />
-                  Seat Occupancy (%)
-                </span>
-              )}
-            </div>
+    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-6 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <TrendingUp className="w-4 h-4 text-blue-600" />
+            <h2 className="text-base font-bold text-slate-900">{metricConfig.title}</h2>
           </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {showMainChartControls && (
-              <>
-                <div className="flex items-center bg-slate-100 p-1 rounded-xl text-xs font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => setChartMetricMode('energy')}
-                    className={`px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition ${
-                      chartMetricMode === 'energy'
-                        ? 'bg-white text-blue-600 shadow-sm'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    <Zap className="w-3.5 h-3.5" />
-                    Energy
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChartMetricMode('co2')}
-                    className={`px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition ${
-                      chartMetricMode === 'co2'
-                        ? 'bg-white text-sky-600 shadow-sm'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    <Wind className="w-3.5 h-3.5" />
-                    CO₂
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChartMetricMode('temp')}
-                    className={`px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition ${
-                      chartMetricMode === 'temp'
-                        ? 'bg-white text-orange-600 shadow-sm'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    <Thermometer className="w-3.5 h-3.5" />
-                    Temp
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowOccupancyOverlay(!showOccupancyOverlay)}
-                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition ${
-                    showOccupancyOverlay
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                      : 'bg-white border-slate-200 text-slate-600'
-                  }`}
-                >
-                  Occupancy %
-                </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setShowMainChartControls(!showMainChartControls)}
-              className={`p-2 border rounded-xl transition cursor-pointer ${
-                showMainChartControls
-                  ? 'bg-blue-50 border-blue-200 text-blue-600'
-                  : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
-              title="Toggle chart controls"
-            >
-              <SlidersHorizontal className="w-4 h-4" />
-            </button>
+          <div className="flex items-center gap-4 text-xs text-slate-500 mt-1">
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
+              Power load (kW) · left axis
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-4 border-t-2 border-dashed border-emerald-500" />
+              Occupancy (people) · right axis
+            </span>
           </div>
         </div>
+        <span className="text-[11px] text-slate-500">
+          Hover a point to compare load and occupancy
+        </span>
+      </div>
 
         <div className="relative w-full h-72 pt-2 select-none">
           {isLoading && !pointsFormatted.length ? (
@@ -147,11 +69,24 @@ export function AnalyticsChart({
                   <stop offset="100%" stopColor={metricConfig.gradStart} stopOpacity="0.0" />
                 </linearGradient>
               </defs>
+              <text x={plotLeft} y="14" fontSize="9" fontWeight="700" fill="#64748b">
+                POWER (kW)
+              </text>
+              <text
+                x={plotRight}
+                y="14"
+                fontSize="9"
+                fontWeight="700"
+                fill="#059669"
+                textAnchor="end"
+              >
+                OCCUPANCY (PEOPLE)
+              </text>
 
               {[0, 0.25, 0.5, 0.75, 1].map((ratio, i) => {
                 const yPos = plotBottom - ratio * plotHeight;
-                const leftLabel = Math.round(maxPrimaryVal * ratio);
-                const rightLabel = Math.round(100 * ratio);
+                const leftLabel = Math.round(maxPowerVal * ratio);
+                const rightLabel = Math.round(maxOccupancyVal * ratio);
                 return (
                   <g key={i}>
                     <line
@@ -172,24 +107,22 @@ export function AnalyticsChart({
                     >
                       {leftLabel}
                     </text>
-                    {showOccupancyOverlay && (
-                      <text
-                        x={plotRight + 10}
-                        y={yPos + 3.5}
-                        fontSize="10"
-                        fill="#10b981"
-                        textAnchor="start"
-                      >
-                        {rightLabel}%
-                      </text>
-                    )}
+                    <text
+                      x={plotRight + 10}
+                      y={yPos + 3.5}
+                      fontSize="10"
+                      fill="#10b981"
+                      textAnchor="start"
+                    >
+                      {rightLabel}
+                    </text>
                   </g>
                 );
               })}
 
               {areaPath && <path d={areaPath} fill="url(#analyticsAreaGrad)" />}
 
-              {showOccupancyOverlay && occupancyPath && (
+              {occupancyPath && (
                 <path
                   d={occupancyPath}
                   fill="none"
@@ -243,16 +176,14 @@ export function AnalyticsChart({
                       fill="transparent"
                     />
 
-                    {showOccupancyOverlay && (
-                      <circle
-                        cx={pt.x}
-                        cy={pt.occY}
-                        r={isHovered ? '5' : '2.5'}
-                        fill="#10b981"
-                        stroke="#ffffff"
-                        strokeWidth="1.5"
-                      />
-                    )}
+                    <circle
+                      cx={pt.x}
+                      cy={pt.occY}
+                      r={isHovered ? '5' : '2.5'}
+                      fill="#10b981"
+                      stroke="#ffffff"
+                      strokeWidth="1.5"
+                    />
 
                     <circle
                       cx={pt.x}
@@ -281,7 +212,7 @@ export function AnalyticsChart({
 
               {hoveredPoint && (() => {
                 const boxW = 185;
-                const boxH = 74;
+                const boxH = 84;
                 const tooltipX =
                   hoveredPoint.x + boxW + 20 > plotRight
                     ? hoveredPoint.x - boxW - 14
@@ -301,18 +232,16 @@ export function AnalyticsChart({
                       {hoveredPoint.time_label} IST
                     </text>
                     <text x="12" y="37" fontSize="12" fontWeight="700" fill="#ffffff">
-                      {metricConfig.unit === 'kW'
-                        ? `Power: ${hoveredPoint.energy} kW`
-                        : metricConfig.unit === 'ppm'
-                        ? `CO₂: ${hoveredPoint.co2} ppm`
-                        : `Temp: ${hoveredPoint.temp} °C`}
+                      Power: {hoveredPoint.power.toFixed(1)} kW
                     </text>
                     <text x="12" y="53" fontSize="11" fontWeight="600" fill="#34d399">
-                      Occupancy: {hoveredPoint.occPct}% ({hoveredPoint.occupancy} pax)
+                      Occupancy: {Math.round(hoveredPoint.occupancy)} people
                     </text>
-                    <text x="12" y="67" fontSize="10" fill="#cbd5e1">
-                      CO₂ {hoveredPoint.co2} ppm · {hoveredPoint.temp}°C
-                    </text>
+                    {hoveredPoint.occupancy === 0 && hoveredPoint.power >= 0.5 && (
+                      <text x="12" y="72" fontSize="10" fontWeight="700" fill="#fbbf24">
+                        High load while unoccupied
+                      </text>
+                    )}
                   </g>
                 );
               })()}
@@ -320,6 +249,244 @@ export function AnalyticsChart({
           )}
         </div>
       </div>
+  );
+}
+
+const statusStyles = {
+  blue: {
+    icon: 'bg-blue-50 text-blue-600',
+    badge: 'text-blue-700 bg-blue-50 border-blue-100',
+  },
+  violet: {
+    icon: 'bg-violet-50 text-violet-600',
+    badge: 'text-violet-700 bg-violet-50 border-violet-100',
+  },
+  emerald: {
+    icon: 'bg-emerald-50 text-emerald-600',
+    badge: 'text-emerald-700 bg-emerald-50 border-emerald-100',
+  },
+  amber: {
+    icon: 'bg-amber-50 text-amber-600',
+    badge: 'text-amber-700 bg-amber-50 border-amber-100',
+  },
+  rose: {
+    icon: 'bg-rose-50 text-rose-600',
+    badge: 'text-rose-700 bg-rose-50 border-rose-100',
+  },
+  slate: {
+    icon: 'bg-slate-100 text-slate-500',
+    badge: 'text-slate-600 bg-slate-100 border-slate-200',
+  },
+};
+
+export function AnalyticsKpi({
+  icon: Icon,
+  label,
+  value,
+  unit,
+  subtitle,
+  status = 'blue',
+  statusLabel,
+}) {
+  const styles = statusStyles[status] || statusStyles.blue;
+  return (
+    <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-sm">
+      <div className="flex items-start gap-3">
+        <div className={`shrink-0 rounded-xl p-2.5 ${styles.icon}`}>
+          <Icon className="h-5 w-5" />
+        </div>
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-slate-500">{label}</p>
+          <p className="mt-1 text-xl sm:text-2xl font-bold text-slate-900 break-words">
+            {value}{' '}
+            {unit && <span className="text-xs font-normal text-slate-500">{unit}</span>}
+          </p>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">{subtitle}</p>
+          {statusLabel && (
+            <span className={`mt-2 inline-flex rounded-full border px-2 py-0.5 text-[9px] font-bold ${styles.badge}`}>
+              {statusLabel}
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AnalyticsInsights({ insights }) {
+  return (
+    <section className="rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-50/90 via-white to-emerald-50/60 p-4 sm:p-5 shadow-sm">
+      <div className="mb-3 flex items-center gap-2">
+        <Sparkles className="h-4 w-4 text-blue-600" />
+        <h2 className="text-sm font-bold text-slate-900">Auto-generated campus insights</h2>
+        <span className="ml-auto text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+          Live telemetry
+        </span>
+      </div>
+      {insights.length === 0 ? (
+        <p className="rounded-xl border border-white/80 bg-white/70 p-3 text-xs text-slate-500">
+          Insights will appear when telemetry is available for this selection.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {insights.map((insight) => {
+            const styles = statusStyles[insight.tone] || statusStyles.blue;
+            return (
+              <article
+                key={insight.label}
+                className="min-w-0 rounded-xl border border-white/90 bg-white/85 p-3.5"
+              >
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  {insight.label}
+                </p>
+                <p className="mt-1 text-sm font-bold leading-snug text-slate-900">
+                  {insight.value}
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                  {insight.detail}
+                </p>
+                <span className={`mt-2 inline-flex rounded-full border px-2 py-0.5 text-[9px] font-bold ${styles.badge}`}>
+                  {insight.tone === 'amber' ? 'Review opportunity' : 'Telemetry based'}
+                </span>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function BuildingEfficiencyTable({ buildings }) {
+  return (
+    <section className="rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-6 shadow-sm">
+      <div className="mb-4">
+        <h2 className="text-base font-bold text-slate-900">Building efficiency comparison</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Buildings ranked by average combined room load for the selected period.
+        </p>
+      </div>
+      {buildings.length === 0 ? (
+        <p className="py-4 text-xs text-slate-400">No building telemetry is available.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[660px] border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wide text-slate-500">
+                <th className="px-3 py-2.5 font-bold">Rank</th>
+                <th className="px-3 py-2.5 font-bold">Building</th>
+                <th className="px-3 py-2.5 text-right font-bold">Avg total power</th>
+                <th className="px-3 py-2.5 text-right font-bold">Avg occupancy</th>
+                <th className="px-3 py-2.5 text-right font-bold">kW / person</th>
+                <th className="px-3 py-2.5 text-right font-bold">Active alerts</th>
+              </tr>
+            </thead>
+            <tbody>
+              {buildings.map((building, index) => {
+                const efficiencyTone =
+                  building.power_per_occupant === null
+                    ? 'text-slate-400'
+                    : building.power_per_occupant > 3
+                    ? 'text-rose-700'
+                    : building.power_per_occupant > 1.5
+                    ? 'text-amber-700'
+                    : 'text-emerald-700';
+                return (
+                  <tr
+                    key={building.building_code}
+                    className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70"
+                  >
+                    <td className="px-3 py-3 font-bold text-slate-400">#{index + 1}</td>
+                    <td className="px-3 py-3 font-semibold text-slate-800">
+                      {building.building_name}
+                    </td>
+                    <td className="px-3 py-3 text-right font-bold text-slate-900">
+                      {building.total_power_kw.toFixed(1)} kW
+                    </td>
+                    <td className="px-3 py-3 text-right text-slate-600">
+                      {building.avg_occupancy.toFixed(1)} people
+                    </td>
+                    <td className={`px-3 py-3 text-right font-bold ${efficiencyTone}`}>
+                      {building.power_per_occupant === null
+                        ? '—'
+                        : `${building.power_per_occupant.toFixed(2)} kW`}
+                    </td>
+                    <td className="px-3 py-3 text-right">
+                      <span className={`inline-flex min-w-7 justify-center rounded-full px-2 py-1 font-bold ${
+                        building.active_alerts
+                          ? 'bg-rose-50 text-rose-700'
+                          : 'bg-emerald-50 text-emerald-700'
+                      }`}>
+                        {building.active_alerts}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function IdleWasteHotspots({ rooms, buildings, onOpenRoom }) {
+  const buildingNameByCode = new Map(
+    buildings.map((building) => [building.code, building.name || building.code])
+  );
+
+  return (
+    <section className="rounded-2xl border border-amber-200/80 bg-white p-4 sm:p-6 shadow-sm">
+      <div className="mb-4 flex items-start gap-3">
+        <div className="rounded-xl bg-amber-50 p-2.5 text-amber-600">
+          <TriangleAlert className="h-5 w-5" />
+        </div>
+        <div>
+          <h2 className="text-base font-bold text-slate-900">Top Idle Waste Hotspots</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Rooms with the highest average power draw in zero-occupancy readings.
+          </p>
+        </div>
+      </div>
+      {rooms.length === 0 ? (
+        <p className="rounded-xl bg-emerald-50 px-3 py-3 text-xs text-emerald-700">
+          No significant idle-load hotspots found in this period.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {rooms.map((room, index) => (
+            <article
+              key={room.room_id}
+              className="flex min-w-0 flex-col justify-between rounded-xl border border-amber-100 bg-amber-50/40 p-3.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-slate-900">
+                    {buildingNameByCode.get(room.building_code) || room.building_code} · Room {room.room_label}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Idle in {room.idle_pct}% of readings
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-lg bg-white px-2 py-1 text-xs font-extrabold text-amber-700">
+                  {room.idle_kw.toFixed(1)} kW
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={!onOpenRoom}
+                onClick={() => onOpenRoom?.(room.building_code, room.room_id)}
+                className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-white px-3 py-2 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Open room view <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+              <span className="sr-only">Hotspot rank {index + 1}</span>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -466,7 +633,7 @@ export function AnalyticsDetails({
                   After-Hours Standby (5:00 PM – 9:00 AM)
                 </span>
                 <span className="font-bold text-amber-600">
-                  {scheduleBreakdown.avgNightKw} kW avg · 0% occupied
+                  {scheduleBreakdown.avgNightKw} kW avg · {scheduleBreakdown.avgNightOcc}% occupied
                 </span>
               </div>
               <div className="w-full h-4 bg-slate-100 rounded-full overflow-hidden p-0.5">
@@ -479,7 +646,7 @@ export function AnalyticsDetails({
 
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between text-xs">
               <span className="text-slate-600 font-medium">
-                After-hours base load ratio vs. daytime peak:
+                After-hours average load vs. daytime average:
               </span>
               <span className="font-extrabold text-slate-900">
                 {scheduleBreakdown.nightRatio}% of daytime load
@@ -510,7 +677,7 @@ export function AnalyticsDetails({
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {analytics.topRooms.map((r, idx) => {
               const util = Math.min(100, Number(r.util_pct || 0));
-              const hasWaste = Number(r.waste_kwh || 0) > 0.5;
+              const hasWaste = Number(r.idle_kw || 0) > 0.5;
               return (
                 <div
                   key={r.room_id}
@@ -539,7 +706,7 @@ export function AnalyticsDetails({
                     <span>Avg load: {r.avg_kw} kW</span>
                     {hasWaste ? (
                       <span className="text-amber-600 font-semibold">
-                        Idle waste: {r.waste_kwh} kWh
+                        Idle draw: {r.idle_kw} kW
                       </span>
                     ) : (
                       <span className="text-slate-400">Optimal standby</span>

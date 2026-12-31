@@ -11,14 +11,38 @@ import {
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchOrganizationCampus, fetchTelemetryReadings } from '../lib/organizationData';
-import { AnalyticsChart, AnalyticsDetails } from './analytics/AnalyticsPanels';
+import {
+  AnalyticsChart,
+  AnalyticsDetails,
+  AnalyticsKpi,
+  AnalyticsInsights,
+  BuildingEfficiencyTable,
+  IdleWasteHotspots,
+} from './analytics/AnalyticsPanels';
 import { buildSmoothPath, PERIOD_OPTIONS } from './analytics/analyticsHelpers';
+
+const EMPTY_ANALYTICS = {
+  series: [],
+  peakKw: 0,
+  peakTime: '—',
+  avgPowerKw: 0,
+  averageOccupants: 0,
+  avgOccupancyPct: 0,
+  powerPerOccupant: 0,
+  idlePowerKw: 0,
+  idleWastePct: 0,
+  wasteRoomsCount: 0,
+  topRooms: [],
+  idleWasteRooms: [],
+  buildingComparison: [],
+};
 
 export default function AnalyticsView({
   userName = 'User',
   assignedBuilding = 'All',
   setActiveNav,
   organizationId,
+  onOpenRoom,
 }) {
   const { organizationLabel, campusRevision } = useAuth();
   const isBuildingLocked = Boolean(assignedBuilding && assignedBuilding !== 'All');
@@ -34,24 +58,10 @@ export default function AnalyticsView({
   const [selectedRoom, setSelectedRoom] = useState('All');
   const [timeRange, setTimeRange] = useState('Last 24 Hours');
 
-  const [showMainChartControls, setShowMainChartControls] = useState(true);
-  const [showOccupancyOverlay, setShowOccupancyOverlay] = useState(true);
-  const [chartMetricMode, setChartMetricMode] = useState('energy');
   const [hoveredIdx, setHoveredIdx] = useState(null);
   const [hoveredBuilding, setHoveredBuilding] = useState(null);
 
-  const [analytics, setAnalytics] = useState({
-    series: [],
-    peakKw: 0,
-    peakTime: '—',
-    avgOccupancyPct: 0,
-    mostUtilizedRoom: '—',
-    mostUtilizedPct: 0,
-    potentialWasteKwh: 0,
-    wasteRoomsCount: 0,
-    topRooms: [],
-    buildingComparison: [],
-  });
+  const [analytics, setAnalytics] = useState(EMPTY_ANALYTICS);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [currentTime24, setCurrentTime24] = useState('');
@@ -156,32 +166,33 @@ export default function AnalyticsView({
       );
 
       if (!organizationId || scopedRooms.length === 0) {
-        setAnalytics({
-          series: [],
-          peakKw: 0,
-          peakTime: '—',
-          avgOccupancyPct: 0,
-          mostUtilizedRoom: '—',
-          mostUtilizedPct: 0,
-          potentialWasteKwh: 0,
-          wasteRoomsCount: 0,
-          topRooms: [],
-          buildingComparison: [],
-        });
+        setAnalytics(EMPTY_ANALYTICS);
         return;
       }
 
       const start = new Date(Date.now() - period.hours * 60 * 60 * 1000);
-      const readings = await fetchTelemetryReadings(
-        scopedRooms.map((room) => room.id),
-        { from: start.toISOString() }
-      );
+      const scopedRoomIds = scopedRooms.map((room) => room.id);
+      const [readings, activeAlertResult] = await Promise.all([
+        fetchTelemetryReadings(scopedRoomIds, { from: start.toISOString() }),
+        supabase
+          .from('alerts')
+          .select('room_id')
+          .eq('organization_id', organizationId)
+          .eq('status', 'active')
+          .in('room_id', scopedRoomIds),
+      ]);
+      if (activeAlertResult.error) throw activeAlertResult.error;
+      const activeAlertRows = activeAlertResult.data || [];
       const roomById = new Map(scopedRooms.map((room) => [room.id, room]));
       const floorById = new Map(floors.map((floor) => [floor.id, floor]));
       const buildingById = new Map(buildings.map((item) => [item.id, item]));
+      const scopedBuildingIds = new Set(
+        scopedRooms
+          .map((room) => floorById.get(room.floor_id)?.building_id)
+          .filter(Boolean)
+      );
       const bucketMs = period.hours <= 24 ? 60 : period.hours <= 168 ? 360 : 1440;
       const seriesBuckets = new Map();
-      const buildingTotals = new Map();
       const roomTotals = new Map();
 
       readings.forEach((reading) => {
@@ -209,72 +220,155 @@ export default function AnalyticsView({
         const occupancyPct = capacity ? (occupancy / capacity) * 100 : 0;
         const bucketData = seriesBuckets.get(bucket) || {
           time_label: timeLabel,
-          energy: 0,
+          rooms: new Map(),
           co2: 0,
           temp: 0,
           occupancy_pct: 0,
           count: 0,
         };
-        bucketData.energy += energy;
+        const roomBucket = bucketData.rooms.get(room.id) || {
+          energy: 0,
+          occupancy: 0,
+          count: 0,
+        };
+        roomBucket.energy += energy;
+        roomBucket.occupancy += occupancy;
+        roomBucket.count += 1;
+        bucketData.rooms.set(room.id, roomBucket);
         bucketData.co2 += Number(reading.co2 || 0);
         bucketData.temp += Number(reading.temperature || 0);
         bucketData.occupancy_pct += occupancyPct;
         bucketData.count += 1;
         seriesBuckets.set(bucket, bucketData);
 
-        const buildingData = buildingTotals.get(campusBuilding.id) || {
-          building_code: campusBuilding.code,
-          avg_kw: 0,
-          avg_util_pct: 0,
-          count: 0,
-        };
-        buildingData.avg_kw += energy;
-        buildingData.avg_util_pct += occupancyPct;
-        buildingData.count += 1;
-        buildingTotals.set(campusBuilding.id, buildingData);
-
         const roomData = roomTotals.get(room.id) || {
           room_id: room.id,
           room_label: room.room_no,
+          building_code: campusBuilding.code,
+          floor_id: room.floor_id,
           avg_occupancy: 0,
           peak_occupancy: 0,
           avg_kw: 0,
-          waste_kwh: 0,
+          idle_kw_sum: 0,
+          idle_reading_count: 0,
           capacity,
           count: 0,
         };
         roomData.avg_occupancy += occupancy;
         roomData.peak_occupancy = Math.max(roomData.peak_occupancy, occupancy);
         roomData.avg_kw += energy;
-        if (occupancy === 0) roomData.waste_kwh += energy * (bucketMs / 60);
+        if (occupancy === 0) {
+          roomData.idle_kw_sum += energy;
+          roomData.idle_reading_count += 1;
+        }
         roomData.count += 1;
         roomTotals.set(room.id, roomData);
       });
 
       const series = Array.from(seriesBuckets.entries())
         .sort(([a], [b]) => a - b)
-        .map(([, item]) => ({
-          time_label: item.time_label,
-          energy: item.energy / item.count,
-          co2: item.co2 / item.count,
-          temp: item.temp / item.count,
-          occupancy_pct: item.occupancy_pct / item.count,
-        }));
-      const buildingComparison = Array.from(buildingTotals.values()).map((item) => ({
-        building_code: item.building_code,
-        avg_kw: (item.avg_kw / item.count).toFixed(1),
-        avg_util_pct: Math.round(item.avg_util_pct / item.count),
-      }));
-      const topRooms = Array.from(roomTotals.values())
+        .map(([, item]) => {
+          const roomAverages = Array.from(item.rooms.values());
+          return {
+            time_label: item.time_label,
+            energy: roomAverages.reduce(
+              (sum, room) => sum + room.energy / room.count,
+              0
+            ),
+            occupancy: roomAverages.reduce(
+              (sum, room) => sum + room.occupancy / room.count,
+              0
+            ),
+            co2: item.co2 / item.count,
+            temp: item.temp / item.count,
+            occupancy_pct: item.occupancy_pct / item.count,
+          };
+        });
+      const roomAverages = Array.from(roomTotals.values());
+      const topRooms = roomAverages
         .map((item) => ({
           ...item,
+          avg_kw: Number((item.avg_kw / item.count).toFixed(1)),
+          average_occupancy: Number((item.avg_occupancy / item.count).toFixed(1)),
           util_pct: item.capacity
             ? Math.round((item.avg_occupancy / item.count / item.capacity) * 100)
             : 0,
-          waste_kwh: Number(item.waste_kwh.toFixed(1)),
+          idle_kw: item.idle_reading_count
+            ? Number((item.idle_kw_sum / item.idle_reading_count).toFixed(1))
+            : 0,
+          idle_pct: Math.round((item.idle_reading_count / item.count) * 100),
+          idle_power_contribution_kw: Number((item.idle_kw_sum / item.count).toFixed(2)),
         }))
         .sort((a, b) => b.util_pct - a.util_pct)
         .slice(0, 10);
+      const idleWasteRooms = Array.from(roomTotals.values())
+        .filter((item) => item.idle_reading_count > 0)
+        .map((item) => ({
+          ...item,
+          avg_kw: Number((item.avg_kw / item.count).toFixed(1)),
+          idle_kw: Number((item.idle_kw_sum / item.idle_reading_count).toFixed(1)),
+          idle_pct: Math.round((item.idle_reading_count / item.count) * 100),
+        }))
+        .filter((item) => item.idle_kw >= 0.5)
+        .sort((a, b) => b.idle_kw - a.idle_kw)
+        .slice(0, 5);
+      const idleHotspotCount = roomAverages.filter(
+        (item) =>
+          item.idle_reading_count > 0 &&
+          item.idle_kw_sum / item.idle_reading_count >= 0.5
+      ).length;
+      const comparisonByCode = new Map(
+        buildings
+          .filter((item) => scopedBuildingIds.has(item.id))
+          .map((item) => [
+            item.code,
+            {
+              building_code: item.code,
+              building_name: item.name || item.code,
+              total_power_kw: 0,
+              avg_occupancy: 0,
+              utilization_sum: 0,
+              rooms_with_data: 0,
+              idle_power_kw: 0,
+              active_alerts: 0,
+            },
+          ])
+      );
+      roomAverages.forEach((room) => {
+        const building = comparisonByCode.get(room.building_code);
+        if (!building) return;
+        building.total_power_kw += room.avg_kw / room.count;
+        building.avg_occupancy += room.avg_occupancy / room.count;
+        building.utilization_sum += room.capacity
+          ? ((room.avg_occupancy / room.count) / room.capacity) * 100
+          : 0;
+        building.rooms_with_data += 1;
+        building.idle_power_kw += room.idle_kw_sum / room.count;
+      });
+      activeAlertRows.forEach((alert) => {
+        const room = roomById.get(alert.room_id);
+        const floor = room ? floorById.get(room.floor_id) : null;
+        const campusBuilding = floor ? buildingById.get(floor.building_id) : null;
+        const building = campusBuilding
+          ? comparisonByCode.get(campusBuilding.code)
+          : null;
+        if (building) building.active_alerts += 1;
+      });
+      const buildingComparison = Array.from(comparisonByCode.values())
+        .map((item) => ({
+          ...item,
+          avg_kw: item.total_power_kw.toFixed(1),
+          total_power_kw: Number(item.total_power_kw.toFixed(1)),
+          avg_occupancy: Number(item.avg_occupancy.toFixed(1)),
+          avg_util_pct: item.rooms_with_data
+            ? Math.round(item.utilization_sum / item.rooms_with_data)
+            : 0,
+          power_per_occupant: item.avg_occupancy
+            ? Number((item.total_power_kw / item.avg_occupancy).toFixed(2))
+            : null,
+          idle_power_kw: Number(item.idle_power_kw.toFixed(1)),
+        }))
+        .sort((a, b) => b.total_power_kw - a.total_power_kw);
       const peak = series.reduce(
         (highest, item) => (item.energy > highest.energy ? item : highest),
         { energy: 0, time_label: '—' }
@@ -282,18 +376,33 @@ export default function AnalyticsView({
       const totalOccupancyPct = series.length
         ? series.reduce((sum, item) => sum + item.occupancy_pct, 0) / series.length
         : 0;
-      const wasteRooms = topRooms.filter((item) => item.waste_kwh > 0.5).length;
+      const averageOccupants = series.length
+        ? series.reduce((sum, item) => sum + item.occupancy, 0) / series.length
+        : 0;
+      const avgPowerKw = series.length
+        ? series.reduce((sum, item) => sum + item.energy, 0) / series.length
+        : 0;
+      const idlePowerKw = roomAverages.reduce(
+        (sum, room) => sum + room.idle_kw_sum / room.count,
+        0
+      );
+      const idleWastePct = avgPowerKw
+        ? Math.min(100, (idlePowerKw / avgPowerKw) * 100)
+        : 0;
 
       setAnalytics({
         series,
         peakKw: peak.energy,
         peakTime: peak.time_label,
+        avgPowerKw,
+        averageOccupants,
         avgOccupancyPct: Math.round(totalOccupancyPct),
-        mostUtilizedRoom: topRooms[0]?.room_label || '—',
-        mostUtilizedPct: topRooms[0]?.util_pct || 0,
-        potentialWasteKwh: topRooms.reduce((sum, item) => sum + item.waste_kwh, 0),
-        wasteRoomsCount: wasteRooms,
+        powerPerOccupant: averageOccupants ? avgPowerKw / averageOccupants : 0,
+        idlePowerKw,
+        idleWastePct,
+        wasteRoomsCount: idleHotspotCount,
         topRooms,
+        idleWasteRooms,
         buildingComparison,
       });
     } catch (err) {
@@ -318,16 +427,18 @@ export default function AnalyticsView({
   }, [loadAnalytics]);
 
   useEffect(() => {
+    const scheduleLoad = () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      debounceRef.current = setTimeout(loadAnalytics, 2000);
+    };
     const channel = supabase
       .channel('analytics-telemetry-realtime')
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'telemetry_readings' },
-        () => {
-          if (debounceRef.current) clearTimeout(debounceRef.current);
-          debounceRef.current = setTimeout(loadAnalytics, 2000);
-        }
+        scheduleLoad
       )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, scheduleLoad)
       .subscribe();
 
     return () => {
@@ -354,33 +465,23 @@ export default function AnalyticsView({
   const plotTop = 28;
   const plotBottom = 212;
   const plotHeight = plotBottom - plotTop;
-
   const metricConfig = {
-    energy: {
-      title: 'Energy Load & Campus Occupancy Dynamics',
-      unit: 'kW',
-      color: '#2563eb',
-      gradStart: '#2563eb',
-    },
-    co2: {
-      title: 'Classroom CO₂ Concentration vs. Occupancy',
-      unit: 'ppm',
-      color: '#0284c7',
-      gradStart: '#0284c7',
-    },
-    temp: {
-      title: 'Thermal Comfort Profile vs. Occupancy',
-      unit: '°C',
-      color: '#ea580c',
-      gradStart: '#ea580c',
-    },
-  }[chartMetricMode];
-
-  const maxPrimaryVal = useMemo(() => {
+    title: 'Campus Power Load vs. Occupancy',
+    unit: 'kW',
+    color: '#2563eb',
+    gradStart: '#2563eb',
+  };
+  const maxPowerVal = useMemo(() => {
     if (!series.length) return 100;
-    const rawMax = Math.max(...series.map((d) => Number(d[chartMetricMode] || 0)));
+    const rawMax = Math.max(...series.map((point) => Number(point.energy || 0)));
     return rawMax > 0 ? rawMax * 1.18 : 100;
-  }, [series, chartMetricMode]);
+  }, [series]);
+  const maxOccupancyVal = useMemo(() => {
+    const rawMax = series.length
+      ? Math.max(...series.map((point) => Number(point.occupancy || 0)))
+      : 0;
+    return Math.max(1, Math.ceil(rawMax * 1.15));
+  }, [series]);
 
   const pointsFormatted = useMemo(() => {
     return series.map((pt, idx) => {
@@ -388,22 +489,19 @@ export default function AnalyticsView({
         series.length === 1
           ? (plotLeft + plotRight) / 2
           : plotLeft + (idx * (plotRight - plotLeft)) / (series.length - 1);
-      const val = Number(pt[chartMetricMode] || 0);
-      const occPct = Number(pt.occupancy_pct || 0);
-
-      const y = plotBottom - (val / maxPrimaryVal) * plotHeight;
-      const occY = plotBottom - (Math.min(100, occPct) / 100) * plotHeight;
+      const power = Number(pt.energy || 0);
+      const occupancy = Number(pt.occupancy || 0);
 
       return {
         ...pt,
         x,
-        y,
-        occY,
-        val,
-        occPct,
+        y: plotBottom - (power / maxPowerVal) * plotHeight,
+        occY: plotBottom - (occupancy / maxOccupancyVal) * plotHeight,
+        power,
+        occupancy,
       };
     });
-  }, [series, chartMetricMode, maxPrimaryVal]);
+  }, [series, maxPowerVal, maxOccupancyVal]);
 
   const primaryPath = useMemo(() => buildSmoothPath(pointsFormatted, 'y'), [pointsFormatted]);
   const occupancyPath = useMemo(() => buildSmoothPath(pointsFormatted, 'occY'), [pointsFormatted]);
@@ -416,12 +514,44 @@ export default function AnalyticsView({
   const labelStep = Math.max(1, Math.ceil(pointsFormatted.length / 8));
   const hoveredPoint = hoveredIdx !== null ? pointsFormatted[hoveredIdx] : null;
 
+  const insights = useMemo(() => {
+    if (!analytics.series.length) return [];
+    const topBuilding = analytics.buildingComparison[0];
+    const buildingName =
+      buildings.find((building) => building.code === topBuilding?.building_code)?.name ||
+      topBuilding?.building_code;
+
+    return [
+      {
+        label: 'Highest average load',
+        value: topBuilding
+          ? `${buildingName} · ${topBuilding.total_power_kw.toFixed(1)} kW`
+          : 'Building loads are not available yet',
+        detail: 'Ranked by combined room power across the selected period.',
+        tone: 'blue',
+      },
+      {
+        label: 'Peak campus demand',
+        value: `${analytics.peakKw.toFixed(1)} kW · ${analytics.peakTime}`,
+        detail: `Average load is ${analytics.avgPowerKw.toFixed(1)} kW over this period.`,
+        tone: 'violet',
+      },
+      {
+        label: 'Power in empty rooms',
+        value: `${analytics.idlePowerKw.toFixed(1)} kW observed at zero occupancy`,
+        detail: `${analytics.idleWastePct.toFixed(0)}% of average campus load · ${analytics.wasteRoomsCount} idle hotspots.`,
+        tone: analytics.idlePowerKw > 0 ? 'amber' : 'emerald',
+      },
+    ];
+  }, [analytics, buildings]);
+
   const scheduleBreakdown = useMemo(() => {
     let dayKwSum = 0;
     let dayCount = 0;
     let nightKwSum = 0;
     let nightCount = 0;
     let dayOccSum = 0;
+    let nightOccSum = 0;
 
     series.forEach((pt) => {
       const timeStr = String(pt.time_label || '');
@@ -435,6 +565,7 @@ export default function AnalyticsView({
         dayCount += 1;
       } else {
         nightKwSum += Number(pt.energy || 0);
+        nightOccSum += Number(pt.occupancy_pct || 0);
         nightCount += 1;
       }
     });
@@ -442,12 +573,14 @@ export default function AnalyticsView({
     const avgDayKw = dayCount ? dayKwSum / dayCount : 0;
     const avgNightKw = nightCount ? nightKwSum / nightCount : 0;
     const avgDayOcc = dayCount ? Math.round(dayOccSum / dayCount) : 0;
+    const avgNightOcc = nightCount ? Math.round(nightOccSum / nightCount) : 0;
     const maxBarKw = Math.max(avgDayKw, avgNightKw, 1);
 
     return {
       avgDayKw: avgDayKw.toFixed(1),
       avgNightKw: avgNightKw.toFixed(1),
       avgDayOcc,
+      avgNightOcc,
       dayPctWidth: Math.round((avgDayKw / maxBarKw) * 100),
       nightPctWidth: Math.round((avgNightKw / maxBarKw) * 100),
       nightRatio:
@@ -486,6 +619,26 @@ export default function AnalyticsView({
 
     return { segments, totalKw: totalKw.toFixed(1), radius, circumference };
   }, [analytics.buildingComparison, buildings]);
+  const peakDeltaPct = analytics.avgPowerKw
+    ? Math.max(0, ((analytics.peakKw - analytics.avgPowerKw) / analytics.avgPowerKw) * 100)
+    : 0;
+  const peakStatus = peakDeltaPct > 50 ? 'rose' : peakDeltaPct > 25 ? 'amber' : 'blue';
+  const occupancyStatus =
+    analytics.avgOccupancyPct >= 85
+      ? 'amber'
+      : analytics.avgOccupancyPct > 0
+      ? 'emerald'
+      : 'slate';
+  const efficiencyStatus =
+    !analytics.averageOccupants
+      ? 'slate'
+      : analytics.powerPerOccupant > 3
+      ? 'rose'
+      : analytics.powerPerOccupant > 1.5
+      ? 'amber'
+      : 'emerald';
+  const idleStatus =
+    analytics.idlePowerKw > 10 ? 'rose' : analytics.idlePowerKw > 0 ? 'amber' : 'emerald';
 
   return (
     <div className="flex-1 p-4 sm:p-8 bg-slate-50 text-slate-900 overflow-y-auto h-full space-y-6 font-sans">
@@ -496,7 +649,7 @@ export default function AnalyticsView({
           <span className="text-slate-900 font-bold">Analytics</span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-3">
           <div className="relative">
             <select
               value={selectedBuilding}
@@ -609,79 +762,63 @@ export default function AnalyticsView({
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex items-start gap-4">
-          <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
-            <Zap className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-slate-500">Peak consumption</p>
-            <p className="text-2xl font-bold text-slate-900 mt-1">
-              {analytics.peakKw.toFixed(1)}{' '}
-              <span className="text-xs font-normal text-slate-500">kW</span>
-            </p>
-            <p className="text-[11px] text-slate-400 mt-1">
-              Peak window: {analytics.peakTime}
-            </p>
-          </div>
-        </div>
+      <AnalyticsInsights insights={insights} />
 
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex items-start gap-4">
-          <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
-            <Users className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-slate-500">Average occupancy</p>
-            <p className="text-2xl font-bold text-slate-900 mt-1">
-              {analytics.avgOccupancyPct}{' '}
-              <span className="text-xs font-normal text-slate-500">%</span>
-            </p>
-            <p className="text-[11px] text-slate-400 mt-1">
-              9–5 lecture avg: {scheduleBreakdown.avgDayOcc}%
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex items-start gap-4">
-          <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl">
-            <Building2 className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-slate-500">Most utilized</p>
-            <p className="text-2xl font-bold text-slate-900 mt-1">
-              {analytics.mostUtilizedRoom}
-            </p>
-            <p className="text-[11px] text-slate-400 mt-1">
-              {analytics.mostUtilizedPct}% average utilization
-            </p>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex items-start gap-4">
-          <div className="p-3 bg-amber-50 text-amber-600 rounded-xl">
-            <AlertTriangle className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-slate-500">Unoccupied waste</p>
-            <p className="text-2xl font-bold text-slate-900 mt-1">
-              {analytics.potentialWasteKwh.toFixed(1)}{' '}
-              <span className="text-xs font-normal text-slate-500">kWh</span>
-            </p>
-            <p className="text-[11px] text-slate-400 mt-1">
-              {analytics.wasteRoomsCount} rooms with idle load
-            </p>
-          </div>
-        </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <AnalyticsKpi
+          icon={Zap}
+          label="Peak campus power"
+          value={analytics.peakKw.toFixed(1)}
+          unit="kW"
+          subtitle={`${peakDeltaPct.toFixed(0)}% above the ${analytics.avgPowerKw.toFixed(1)} kW period average · ${analytics.peakTime}`}
+          status={peakStatus}
+          statusLabel={peakDeltaPct > 50 ? 'Large peak' : peakDeltaPct > 25 ? 'Elevated' : 'Steady'}
+        />
+        <AnalyticsKpi
+          icon={Users}
+          label="Average occupancy"
+          value={analytics.avgOccupancyPct}
+          unit="%"
+          subtitle={`${analytics.averageOccupants.toFixed(1)} people average · 9–5 average ${scheduleBreakdown.avgDayOcc}%`}
+          status={occupancyStatus}
+          statusLabel={
+            analytics.avgOccupancyPct >= 85
+              ? 'Near capacity'
+              : analytics.avgOccupancyPct > 0
+              ? 'Utilized'
+              : 'Low activity'
+          }
+        />
+        <AnalyticsKpi
+          icon={Building2}
+          label="Power per occupant"
+          value={analytics.averageOccupants ? analytics.powerPerOccupant.toFixed(2) : '—'}
+          unit={analytics.averageOccupants ? 'kW/person' : ''}
+          subtitle={`Average ${analytics.avgPowerKw.toFixed(1)} kW across ${analytics.averageOccupants.toFixed(1)} people`}
+          status={efficiencyStatus}
+          statusLabel={
+            !analytics.averageOccupants
+              ? 'No occupancy'
+              : analytics.powerPerOccupant > 3
+              ? 'High intensity'
+              : analytics.powerPerOccupant > 1.5
+              ? 'Review'
+              : 'Efficient'
+          }
+        />
+        <AnalyticsKpi
+          icon={AlertTriangle}
+          label="Idle-room power"
+          value={analytics.idlePowerKw.toFixed(1)}
+          unit="kW"
+          subtitle={`${analytics.idleWastePct.toFixed(0)}% of average load · ${analytics.wasteRoomsCount} rooms with high idle draw`}
+          status={idleStatus}
+          statusLabel={analytics.idlePowerKw > 0 ? 'Review waste' : 'No idle load'}
+        />
       </div>
 
       <AnalyticsChart
         metricConfig={metricConfig}
-        showOccupancyOverlay={showOccupancyOverlay}
-        showMainChartControls={showMainChartControls}
-        setChartMetricMode={setChartMetricMode}
-        chartMetricMode={chartMetricMode}
-        setShowOccupancyOverlay={setShowOccupancyOverlay}
-        setShowMainChartControls={setShowMainChartControls}
         pointsFormatted={pointsFormatted}
         isLoading={isLoading}
         rooms={rooms}
@@ -690,7 +827,8 @@ export default function AnalyticsView({
         plotLeft={plotLeft}
         plotRight={plotRight}
         plotTop={plotTop}
-        maxPrimaryVal={maxPrimaryVal}
+        maxPowerVal={maxPowerVal}
+        maxOccupancyVal={maxOccupancyVal}
         areaPath={areaPath}
         occupancyPath={occupancyPath}
         primaryPath={primaryPath}
@@ -707,6 +845,12 @@ export default function AnalyticsView({
         setHoveredBuilding={setHoveredBuilding}
         scheduleBreakdown={scheduleBreakdown}
         timeRange={timeRange}
+      />
+      <BuildingEfficiencyTable buildings={analytics.buildingComparison} />
+      <IdleWasteHotspots
+        rooms={analytics.idleWasteRooms}
+        buildings={buildings}
+        onOpenRoom={onOpenRoom}
       />
     </div>
   );

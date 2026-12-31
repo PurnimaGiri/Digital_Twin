@@ -17,33 +17,40 @@ import DashboardHeader, { DashboardOverviewHeader } from './dashboard/DashboardH
 import useDashboardData from '../hooks/useDashboardData';
 import { generateDashboardReport } from '../lib/dashboardReport';
 
+function formatKpiValue(value, maximumFractionDigits = 0) {
+  const parsed = Number(value);
+  return (Number.isFinite(parsed) ? parsed : 0).toLocaleString(undefined, {
+    maximumFractionDigits,
+  });
+}
+
 export default function EnergyMindDashboard({
   userName = 'User',
   userRole = 'staff',
   userEmail = '',
-  onSignOut,
+  activeAlertCount = 0,
+  onAssistantDataChange,
   activeNav = 'Dashboard',
   setActiveNav,
   selectedBuilding = 'All',
   setSelectedBuilding,
   assignedBuilding = 'All',
 }) {
-  const { organization, organizationLabel, organizationId, campusRevision } = useAuth();
-  const campusName =
-    organization?.name ||
-    organization?.org_name ||
-    organization?.organization_name ||
-    'YOUR CAMPUS';
+  const { organizationLabel, organizationId, campusRevision } = useAuth();
   const [timeRange, setTimeRange] = useState('Last 24 hours');
   const [currentTime, setCurrentTime] = useState('');
   const {
-    activeAlertCount,
     alerts,
     isLoading,
     loadMetrics,
     metrics,
     recommendations,
-  } = useDashboardData(organizationId, campusRevision, timeRange);
+  } = useDashboardData(
+    organizationId,
+    campusRevision,
+    timeRange,
+    onAssistantDataChange
+  );
 
   useEffect(() => {
     const updateClock = () => {
@@ -70,7 +77,7 @@ export default function EnergyMindDashboard({
       timeRange,
       userName,
       userRole,
-      metrics,
+      metrics: { ...metrics, activeAlertsCount: activeAlertCount },
       alerts,
     });
 
@@ -99,7 +106,6 @@ export default function EnergyMindDashboard({
         assignedBuilding={assignedBuilding}
         buildings={buildings}
         currentTime={currentTime}
-        onSignOut={onSignOut}
         selectedBuilding={selectedBuilding}
         setActiveNav={setActiveNav}
         setSelectedBuilding={setSelectedBuilding}
@@ -109,7 +115,7 @@ export default function EnergyMindDashboard({
 
       <div className="flex-1 overflow-y-auto p-4 sm:p-8 space-y-6">
         <DashboardOverviewHeader
-          campusName={campusName}
+          organizationLabel={organizationLabel?.trim() || 'CampusTwin'}
           buildings={buildings}
           timeRange={timeRange}
           setTimeRange={setTimeRange}
@@ -124,7 +130,7 @@ export default function EnergyMindDashboard({
             label="Estimated energy"
           >
             <div className="text-2xl font-bold text-slate-900">
-              {metrics.estimatedDailyEnergyKwh}{' '}
+              {formatKpiValue(metrics.estimatedDailyEnergyKwh, 1)}{' '}
               <span className="text-xs font-normal text-slate-500">kWh</span>
             </div>
             <div className="flex items-center gap-1 text-xs text-slate-500 mt-1">
@@ -139,7 +145,7 @@ export default function EnergyMindDashboard({
             label="Average power load"
           >
             <div className="text-2xl font-bold text-slate-900">
-              {metrics.totalPowerKw}{' '}
+              {formatKpiValue(metrics.totalPowerKw, 1)}{' '}
               <span className="text-xs font-normal text-slate-500">kW</span>
             </div>
             <p className="text-xs text-slate-500 mt-1">Average combined power load</p>
@@ -151,7 +157,7 @@ export default function EnergyMindDashboard({
             label="Average occupancy"
           >
             <div className="text-2xl font-bold text-slate-900">
-              {metrics.totalOccupants}{' '}
+              {formatKpiValue(metrics.totalOccupants)}{' '}
               <span className="text-xs font-normal text-slate-500">occupants</span>
             </div>
             <p className="text-xs text-slate-500 mt-1">{metrics.activeRooms} rooms active</p>
@@ -162,7 +168,9 @@ export default function EnergyMindDashboard({
             iconClassName="bg-red-50 text-red-600"
             label="Active alerts"
           >
-            <div className="text-2xl font-bold text-slate-900">{activeAlertCount}</div>
+            <div className="text-2xl font-bold text-slate-900">
+              {formatKpiValue(activeAlertCount)}
+            </div>
             <p className="text-xs text-slate-500 mt-1">Open campus alerts</p>
           </DashboardMetricCard>
 
@@ -172,7 +180,7 @@ export default function EnergyMindDashboard({
             label="Avg. temperature"
           >
             <div className="text-2xl font-bold text-slate-900">
-              {metrics.avgTemp}{' '}
+              {formatKpiValue(metrics.avgTemp, 1)}{' '}
               <span className="text-xs font-normal text-slate-500">°C</span>
             </div>
             <p className="text-xs text-slate-500 mt-1">Campus average</p>
@@ -184,11 +192,11 @@ export default function EnergyMindDashboard({
             label="Period coverage"
           >
             <div className="text-2xl font-bold text-slate-900">
-              {metrics.telemetryCoverage}{' '}
+              {formatKpiValue(metrics.telemetryCoverage)}{' '}
               <span className="text-xs font-normal text-slate-500">%</span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              {metrics.roomsReporting} of {metrics.totalRooms} rooms reporting
+              {formatKpiValue(metrics.roomsReporting)} of {formatKpiValue(metrics.totalRooms)} rooms reporting
             </p>
           </DashboardMetricCard>
         </div>

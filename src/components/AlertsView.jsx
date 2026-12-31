@@ -20,6 +20,7 @@ export default function AlertsView({
   organizationId: providedOrganizationId,
   setActiveNav,
   setSelectedBuilding,
+  onAssistantDataChange,
 }) {
   const {
     organizationLabel,
@@ -29,6 +30,7 @@ export default function AlertsView({
   const organizationId = providedOrganizationId || authOrganizationId;
   const {
     alerts,
+    assistantCampusData,
     errorMessage,
     hasRooms,
     hasTelemetry,
@@ -37,6 +39,16 @@ export default function AlertsView({
     organizationRoomIds,
     setErrorMessage,
   } = useAlertsData(organizationId, campusRevision);
+
+  useEffect(() => {
+    if (assistantCampusData) {
+      onAssistantDataChange?.(organizationId, {
+        campusData: assistantCampusData,
+        alerts,
+      });
+    }
+  }, [alerts, assistantCampusData, onAssistantDataChange, organizationId]);
+
   const [isScanning, setIsScanning] = useState(false);
   const [isSimulating, setIsSimulating] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');

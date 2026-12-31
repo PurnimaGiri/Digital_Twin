@@ -25,12 +25,16 @@ const PERIOD_HOURS = {
   'Last 30 days': 720,
 };
 
-export default function useDashboardData(organizationId, campusRevision, timeRange) {
+export default function useDashboardData(
+  organizationId,
+  campusRevision,
+  timeRange,
+  onAssistantDataChange
+) {
   const [isLoading, setIsLoading] = useState(true);
   const [metrics, setMetrics] = useState(INITIAL_METRICS);
   const [alerts, setAlerts] = useState([]);
   const [recommendations, setRecommendations] = useState([]);
-  const [activeAlertCount, setActiveAlertCount] = useState(0);
   const timeRangeRef = useRef(timeRange);
   const isFetchingRef = useRef(false);
   const debounceTimerRef = useRef(null);
@@ -39,57 +43,6 @@ export default function useDashboardData(organizationId, campusRevision, timeRan
   useEffect(() => {
     timeRangeRef.current = timeRange;
   }, [timeRange]);
-
-  useEffect(() => {
-    let mounted = true;
-
-    const fetchAlertCount = async () => {
-      if (!organizationId) {
-        if (mounted) {
-          setActiveAlertCount(0);
-          setMetrics((previous) => ({ ...previous, activeAlertsCount: 0 }));
-        }
-        return;
-      }
-
-      const { count, error } = await supabase
-        .from('alerts')
-        .select('id', { count: 'exact', head: true })
-        .eq('organization_id', organizationId)
-        .eq('status', 'active');
-
-      if (error) {
-        console.error('Dashboard alert count error:', error);
-        return;
-      }
-
-      if (mounted) {
-        const activeCount = count || 0;
-        setActiveAlertCount(activeCount);
-        setMetrics((previous) => ({ ...previous, activeAlertsCount: activeCount }));
-      }
-    };
-
-    fetchAlertCount();
-
-    const channel = supabase
-      .channel(`dashboard-alert-count-${organizationId || 'none'}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'alerts',
-        },
-        fetchAlertCount
-      )
-      .subscribe();
-
-    return () => {
-      mounted = false;
-      supabase.removeChannel(channel);
-    };
-  }, [organizationId]);
 
   const loadMetrics = useCallback(async (period = timeRangeRef.current) => {
     if (isFetchingRef.current) return;
@@ -100,18 +53,22 @@ export default function useDashboardData(organizationId, campusRevision, timeRan
       const data = await fetchPeriodMetrics(PERIOD_HOURS[period] || 24, organizationId);
 
       if (data) {
+        const { campusData, ...metricData } = data;
+        if (campusData) {
+          onAssistantDataChange?.(organizationId, { campusData });
+        }
         setMetrics({
-          ...data,
-          totalPowerKw: Number(data.totalPowerKw || 0).toFixed(1),
-          estimatedDailyEnergyKwh: Number(data.estimatedEnergyKwh || 0).toFixed(1),
-          totalOccupants: Number(data.totalOccupants || 0),
-          activeRooms: Number(data.activeRooms || 0),
-          avgTemp: Number(data.avgTemp || 0).toFixed(1),
-          activeAlertsCount: Number(data.activeAlertsCount || 0),
-          totalRooms: Number(data.totalRooms || 0),
-          roomsReporting: Number(data.roomsReporting || 0),
-          telemetryCoverage: Number(data.telemetryCoverage || 0),
-          buildingSnapshots: (data.buildingSnapshots || []).map((building) => ({
+          ...metricData,
+          totalPowerKw: Number(metricData.totalPowerKw || 0).toFixed(1),
+          estimatedDailyEnergyKwh: Number(metricData.estimatedEnergyKwh || 0).toFixed(1),
+          totalOccupants: Number(metricData.totalOccupants || 0),
+          activeRooms: Number(metricData.activeRooms || 0),
+          avgTemp: Number(metricData.avgTemp || 0).toFixed(1),
+          activeAlertsCount: Number(metricData.activeAlertsCount || 0),
+          totalRooms: Number(metricData.totalRooms || 0),
+          roomsReporting: Number(metricData.roomsReporting || 0),
+          telemetryCoverage: Number(metricData.telemetryCoverage || 0),
+          buildingSnapshots: (metricData.buildingSnapshots || []).map((building) => ({
             ...building,
             totalRooms: Number(building.totalRooms || 0),
             powerKw: Number(building.powerKw || 0).toFixed(1),
@@ -124,7 +81,7 @@ export default function useDashboardData(organizationId, campusRevision, timeRan
       setIsLoading(false);
       isFetchingRef.current = false;
     }
-  }, [organizationId]);
+  }, [onAssistantDataChange, organizationId]);
 
   const loadOperationalLists = useCallback(async () => {
     try {
@@ -135,10 +92,11 @@ export default function useDashboardData(organizationId, campusRevision, timeRan
 
       setAlerts(latestAlerts);
       setRecommendations(latestRecommendations);
+      onAssistantDataChange?.(organizationId, { alerts: latestAlerts });
     } catch (error) {
       console.error('Operational data error:', error);
     }
-  }, [organizationId]);
+  }, [onAssistantDataChange, organizationId]);
 
   const triggerRefresh = useCallback(() => {
     loadMetrics(timeRangeRef.current);
@@ -194,7 +152,6 @@ export default function useDashboardData(organizationId, campusRevision, timeRan
   }, [campusRevision, triggerRefresh]);
 
   return {
-    activeAlertCount,
     alerts,
     isLoading,
     loadMetrics,

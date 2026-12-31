@@ -1,52 +1,8 @@
 import { supabase } from './supabase';
 import { fetchBuildingStructure } from './dashboardStructure';
+import { fetchLatestTelemetryReadings } from './organizationData';
 
 export { fetchActiveAlerts, fetchRecommendations } from './dashboardOperations';
-
-const TELEMETRY_PAGE_SIZE = 1000;
-
-async function fetchLatestReadings(roomIds = []) {
-  if (!roomIds.length) return [];
-
-  // Fast path: use the latest_room_telemetry view if created in Supabase
-  const { data: viewData, error: viewError } = await supabase
-    .from('latest_room_telemetry')
-    .select('id, room_id, occupancy, temperature, humidity, co2, energy_kw, recorded_at')
-    .in('room_id', roomIds);
-
-  if (!viewError && viewData) {
-    return viewData;
-  }
-
-  // Fallback: paginated scan on telemetry_readings
-  const latestByRoom = new Map();
-  let from = 0;
-
-  while (latestByRoom.size < roomIds.length) {
-    const to = from + TELEMETRY_PAGE_SIZE - 1;
-
-    const { data, error } = await supabase
-      .from('telemetry_readings')
-      .select('id, room_id, occupancy, temperature, humidity, co2, energy_kw, recorded_at')
-      .in('room_id', roomIds)
-      .order('recorded_at', { ascending: false })
-      .range(from, to);
-
-    if (error) throw error;
-    if (!data?.length) break;
-
-    for (const reading of data) {
-      if (!latestByRoom.has(reading.room_id)) {
-        latestByRoom.set(reading.room_id, reading);
-      }
-    }
-
-    if (data.length < TELEMETRY_PAGE_SIZE) break;
-    from += TELEMETRY_PAGE_SIZE;
-  }
-
-  return Array.from(latestByRoom.values());
-}
 
 // Unified helper so Dashboard and 3D BuildingView calculate identical stats
 export function calculateBuildingSnapshotStats(building, floors, rooms, latestReadingByRoom) {
@@ -98,7 +54,7 @@ export async function fetchDashboardMetrics(organizationId = null) {
     );
 
     const roomIds = rooms.map((room) => room.id);
-    const readings = await fetchLatestReadings(roomIds);
+    const readings = await fetchLatestTelemetryReadings(roomIds);
 
     const totalOccupants = readings.reduce(
       (sum, reading) => sum + Number(reading.occupancy || 0),
@@ -122,22 +78,21 @@ export async function fetchDashboardMetrics(organizationId = null) {
       readings.map((reading) => [reading.room_id, reading])
     );
 
-    const organizationRoomIds = rooms.map((room) => room.id);
-    let activeAlertsCount = 0;
-    if (organizationRoomIds.length) {
-      const { count, error: alertError } = await supabase
-        .from('alerts')
-        .select('id', { count: 'exact', head: true })
-        .eq('organization_id', organizationId)
-        .eq('status', 'active')
-        .in('room_id', organizationRoomIds);
-      if (alertError) throw alertError;
-      activeAlertsCount = count || 0;
-    }
-
     const buildingSnapshots = buildings.map((building) =>
       calculateBuildingSnapshotStats(building, floors, rooms, latestReadingByRoom)
     );
+    const assistantBuildings = buildings.map((building, index) => ({
+      ...building,
+      ...buildingSnapshots[index],
+    }));
+    const assistantCampusData = {
+      buildings: assistantBuildings,
+      floors,
+      rooms: rooms.map((room) => ({
+        ...room,
+        latestReading: latestReadingByRoom.get(room.id) || null,
+      })),
+    };
 
     const latestTimestamp = readings.reduce((latest, reading) => {
       if (!reading.recorded_at) return latest;
@@ -157,7 +112,6 @@ export async function fetchDashboardMetrics(organizationId = null) {
       avgTemp: average('temperature').toFixed(1),
       avgHumidity: average('humidity').toFixed(1),
       avgCO2: Math.round(average('co2')),
-      activeAlertsCount: activeAlertsCount || 0,
       totalRooms: rooms.length,
       roomsReporting: readings.length,
       telemetryCoverage: rooms.length
@@ -165,6 +119,7 @@ export async function fetchDashboardMetrics(organizationId = null) {
         : 0,
       latestReadingAt: latestTimestamp,
       buildingSnapshots,
+      campusData: assistantCampusData,
     };
   } catch (error) {
     console.error('Error in fetchDashboardMetrics:', error);
@@ -195,6 +150,7 @@ export async function fetchPeriodMetrics(hours = 24, organizationId = null) {
       activeAlertsCount: liveRes?.activeAlertsCount ?? periodRes.data?.activeAlertsCount,
       buildingSnapshots:
         liveRes?.buildingSnapshots || periodRes.data?.buildingSnapshots || [],
+      campusData: liveRes?.campusData || periodRes.data?.campusData,
     };
   } catch (error) {
     console.error('Error fetching period metrics:', error);
@@ -215,7 +171,7 @@ export async function getBuildingSnapshot(buildingCode = 'SVH') {
       throw new Error(`Building ${buildingCode} not found`);
     }
 
-    const readings = await fetchLatestReadings(rooms.map((room) => room.id));
+    const readings = await fetchLatestTelemetryReadings(rooms.map((room) => room.id));
 
     const latestByRoom = new Map(
       readings.map((reading) => [reading.room_id, reading])

@@ -39,7 +39,9 @@ export default function useRecommendationsData(organizationId, campusRevision) {
 
       const { data: recRows, error: recError } = await supabase
         .from('recommendations')
-        .select('*')
+        .select(
+          'id, room_id, alert_id, title, description, recommendation_type, priority, status, created_at'
+        )
         .in('room_id', roomIds)
         .order('created_at', { ascending: false })
         .limit(150);
