@@ -5,6 +5,7 @@ import { supabase } from '../../lib/supabase';
 export default function CampusWizard({
   organizationId,
   userName = 'Admin',
+  isReadOnly = false,
   onComplete,
   onSignOut,
 }) {
@@ -30,6 +31,7 @@ export default function CampusWizard({
 
   const handleFinishSetup = async (e) => {
     e.preventDefault();
+    if (isReadOnly) return;
     setError('');
 
     const validBuildings = buildings.filter((b) => b.name.trim() && b.code.trim());

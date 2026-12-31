@@ -19,6 +19,7 @@ export default function RecommendationsView({
     organizationLabel,
     organizationId: authOrganizationId,
     campusRevision,
+    isReadOnly,
   } = useAuth();
   const organizationId = providedOrganizationId || authOrganizationId;
   const {
@@ -39,6 +40,7 @@ export default function RecommendationsView({
   const [actionLoadingId, setActionLoadingId] = useState(null);
 
   const handleRunAiScan = async () => {
+    if (isReadOnly) return;
     try {
       setIsScanning(true);
       setErrorMessage('');
@@ -57,6 +59,7 @@ export default function RecommendationsView({
   };
 
   const handleSimulateReadings = async () => {
+    if (isReadOnly) return;
     try {
       setIsSimulating(true);
       setErrorMessage('');
@@ -82,6 +85,7 @@ export default function RecommendationsView({
   };
 
   const handleStatusChange = async (id, newStatus) => {
+    if (isReadOnly) return;
     try {
       const recommendation = recommendations.find((item) => item.id === id);
       if (!recommendation || !organizationRoomIds.includes(recommendation.room_id)) {
@@ -144,15 +148,17 @@ export default function RecommendationsView({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-            <button
-              type="button"
-              onClick={handleRunAiScan}
-              disabled={isScanning || !organizationId}
-              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
-            >
-              <Sparkles className={`h-4 w-4 ${isScanning ? 'animate-pulse' : ''}`} />
-              {isScanning ? 'Scanning…' : 'Run AI Scan'}
-            </button>
+            {!isReadOnly && (
+              <button
+                type="button"
+                onClick={handleRunAiScan}
+                disabled={isScanning || !organizationId}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+              >
+                <Sparkles className={`h-4 w-4 ${isScanning ? 'animate-pulse' : ''}`} />
+                {isScanning ? 'Scanning…' : 'Run AI Scan'}
+              </button>
+            )}
             <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 text-xs shadow-sm">
               <Filter className="w-3.5 h-3.5 text-slate-400" />
               <select
@@ -212,17 +218,19 @@ export default function RecommendationsView({
               <div className="space-y-3">
                 <p>
                   No telemetry readings yet for this organization.
-                  {!hasRooms && ' Add rooms before simulating readings.'}
+                  {!hasRooms && !isReadOnly && ' Add rooms before simulating readings.'}
                 </p>
-                <button
-                  type="button"
-                  onClick={handleSimulateReadings}
-                  disabled={isSimulating || !hasRooms}
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  {isSimulating ? 'Simulating…' : 'Simulate Live Readings'}
-                </button>
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={handleSimulateReadings}
+                    disabled={isSimulating || !hasRooms}
+                    className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    {isSimulating ? 'Simulating…' : 'Simulate Live Readings'}
+                  </button>
+                )}
               </div>
             </div>
           ) : filtered.length === 0 ? (
@@ -237,6 +245,7 @@ export default function RecommendationsView({
                 actionLoadingId={actionLoadingId}
                 handleViewInTwin={handleViewInTwin}
                 handleStatusChange={handleStatusChange}
+                isReadOnly={isReadOnly}
               />
             ))
           )}

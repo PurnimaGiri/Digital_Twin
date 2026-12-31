@@ -48,7 +48,6 @@ const DESIGNATION_PERMISSIONS = {
 
 export default function UsersView({
   userName = 'Admin',
-  userEmail = '',
   currentUserDesignation = 'Facility Administrator',
   setActiveNav,
   organizationId,
@@ -56,6 +55,7 @@ export default function UsersView({
   const {
     organizationLabel,
     organizationId: authOrganizationId,
+    isReadOnly,
   } = useAuth();
   const invitedOrganizationId = authOrganizationId || organizationId;
   const [usersList, setUsersList] = useState([]);
@@ -85,8 +85,8 @@ export default function UsersView({
   const [isBulkUploading, setIsBulkUploading] = useState(false);
   const [bulkError, setBulkError] = useState('');
 
-  const isDemoAccount = userEmail.trim().toLowerCase() === 'demo@campustwin.io';
-  const canManageUsers = currentUserDesignation === 'Facility Administrator' && !isDemoAccount;
+  const canManageUsers =
+    currentUserDesignation === 'Facility Administrator' && !isReadOnly;
 
   useEffect(() => {
     if (!invitedOrganizationId) return;
@@ -200,10 +200,7 @@ export default function UsersView({
   });
 
   const handleOpenAddModal = () => {
-    if (isDemoAccount) {
-      setErrorMessage('Demo Preview Mode: Adding new users is disabled.');
-      return;
-    }
+    if (!canManageUsers) return;
     setEditingUser(null);
     setErrorMessage('');
     setFormData({
@@ -218,10 +215,7 @@ export default function UsersView({
   };
 
   const handleOpenEditModal = (user) => {
-    if (isDemoAccount) {
-      setErrorMessage('Demo Preview Mode: Editing user roles is disabled.');
-      return;
-    }
+    if (!canManageUsers) return;
     setEditingUser(user);
     setErrorMessage('');
     setFormData({
@@ -236,10 +230,7 @@ export default function UsersView({
   };
 
   const handleResendVerification = async (targetEmail) => {
-    if (isDemoAccount) {
-      setErrorMessage('Demo Preview Mode: Sending verification emails is disabled.');
-      return;
-    }
+    if (!canManageUsers) return;
     try {
       setErrorMessage('');
       const inviteClient = getInviteClient();
@@ -260,10 +251,7 @@ export default function UsersView({
 
   const handleSaveUser = async (e) => {
     e.preventDefault();
-    if (isDemoAccount) {
-      setErrorMessage('Demo Preview Mode: User modifications are disabled.');
-      return;
-    }
+    if (!canManageUsers) return;
     try {
       setIsSaving(true);
       setErrorMessage('');
@@ -316,10 +304,7 @@ export default function UsersView({
   };
 
   const handleDeleteUser = async (user) => {
-    if (isDemoAccount) {
-      setErrorMessage('Demo Preview Mode: Removing users is disabled.');
-      return;
-    }
+    if (!canManageUsers) return;
     if (!window.confirm(`Remove ${user.full_name} (${user.email}) from CampusTwin?`)) {
       return;
     }
@@ -431,10 +416,7 @@ export default function UsersView({
   };
 
   const handleConfirmBulkProvision = async () => {
-    if (isDemoAccount) {
-      setBulkError('Demo Preview Mode: Bulk user provisioning is disabled.');
-      return;
-    }
+    if (!canManageUsers) return;
     if (!invitedOrganizationId) {
       setBulkError('Your organization could not be verified. No invites were sent.');
       return;
@@ -525,11 +507,11 @@ export default function UsersView({
         </div>
       </div>
 
-      {isDemoAccount && (
+      {isReadOnly && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800 flex items-center gap-2.5">
           <Lock className="w-4 h-4 text-amber-600 shrink-0" />
           <span>
-            <strong>Demo Preview Mode:</strong> You can inspect user roles and building scopes,
+            <strong>Read-only access:</strong> You can inspect user roles and building scopes,
             but adding, editing, or deleting accounts is disabled.
           </span>
         </div>

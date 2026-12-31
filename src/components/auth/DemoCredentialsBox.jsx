@@ -4,7 +4,7 @@ export default function DemoCredentialsBox({ onAutoFill }) {
   return (
     <div className="mt-5 rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-600">
       <div className="flex items-center justify-between mb-1.5">
-        <span className="font-semibold text-slate-800">Recruiter Demo Credentials</span>
+        <span className="font-semibold text-slate-800">Demo Credentials</span>
         <button
           type="button"
           onClick={onAutoFill}

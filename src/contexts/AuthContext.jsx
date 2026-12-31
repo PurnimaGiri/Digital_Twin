@@ -4,6 +4,34 @@ import { normalizeBuildingScope } from '../config/navigation';
 import { invalidateOrganizationCampusCache } from '../lib/organizationData';
 
 const AuthContext = createContext(null);
+const READ_ONLY_ROLE_NAMES = new Set([
+  'recruiter',
+  'demo',
+  'viewer',
+  'read-only user',
+  'read only user',
+]);
+
+function isReadOnlyIdentity(user, profile) {
+  const email = String(user?.email || '').trim().toLowerCase();
+  const roles = [
+    profile?.role,
+    profile?.designation,
+    user?.app_metadata?.role,
+    user?.user_metadata?.role,
+  ]
+    .filter(Boolean)
+    .map((role) => String(role).trim().toLowerCase());
+
+  return (
+    email === 'demo@campustwin.io' ||
+    roles.some(
+      (role) =>
+        READ_ONLY_ROLE_NAMES.has(role) ||
+        role.split(/[\s/_-]+/).some((part) => ['recruiter', 'demo', 'viewer'].includes(part))
+    )
+  );
+}
 
 function isPasswordSetupUrl() {
   const hash = window.location.hash.toLowerCase();
@@ -26,8 +54,10 @@ export function AuthProvider({ children }) {
   const [authError, setAuthError] = useState('');
 
   const checkOnboardingStatus = useCallback(async (profile, userEmail) => {
-    const isDemo = (userEmail || '').trim().toLowerCase() === 'demo@campustwin.io';
-    if (isDemo || !profile?.organization_id) {
+    if (
+      isReadOnlyIdentity({ email: userEmail }, profile) ||
+      !profile?.organization_id
+    ) {
       setNeedsOnboarding(false);
       return;
     }
@@ -65,31 +95,35 @@ export function AuthProvider({ children }) {
     try {
       let { data: profile, error: profileError } = await supabase
         .from('user_profiles')
-        .select('id, organization_id, full_name, email, post, designation, assigned_building, status')
+        .select('*')
         .eq('id', user.id)
         .maybeSingle();
 
       if (!profile && user.email) {
         const { data: preProvisioned, error: emailError } = await supabase
           .from('user_profiles')
-          .select('id, organization_id, full_name, email, post, designation, assigned_building, status')
+          .select('*')
           .eq('email', user.email.toLowerCase())
           .maybeSingle();
 
         if (!emailError && preProvisioned) {
-          const { data: linkedProfile, error: linkError } = await supabase
-            .from('user_profiles')
-            .update({
-              id: user.id,
-              status: preProvisioned.status === 'Inactive' ? 'Inactive' : 'Active',
-              last_login_at: new Date().toISOString(),
-            })
-            .eq('email', user.email.toLowerCase())
-            .select('id, organization_id, full_name, email, post, designation, assigned_building, status')
-            .single();
+          if (isReadOnlyIdentity(user, preProvisioned)) {
+            profile = preProvisioned;
+          } else {
+            const { data: linkedProfile, error: linkError } = await supabase
+              .from('user_profiles')
+              .update({
+                id: user.id,
+                status: preProvisioned.status === 'Inactive' ? 'Inactive' : 'Active',
+                last_login_at: new Date().toISOString(),
+              })
+              .eq('email', user.email.toLowerCase())
+              .select('*')
+              .single();
 
-          if (!linkError && linkedProfile) {
-            profile = linkedProfile;
+            if (!linkError && linkedProfile) {
+              profile = linkedProfile;
+            }
           }
         }
       }
@@ -116,7 +150,7 @@ export function AuthProvider({ children }) {
         return false;
       }
 
-      if (profile.status === 'Pending') {
+      if (profile.status === 'Pending' && !isReadOnlyIdentity(user, profile)) {
         await supabase
           .from('user_profiles')
           .update({ status: 'Active', last_login_at: new Date().toISOString() })
@@ -220,6 +254,8 @@ export function AuthProvider({ children }) {
     sessionStorage.removeItem('campustwin_active_nav');
   }, []);
 
+  const isReadOnly = isReadOnlyIdentity(currentUser, currentProfile);
+
   const value = {
     currentUser,
     currentProfile,
@@ -232,6 +268,7 @@ export function AuthProvider({ children }) {
       .filter(Boolean)
       .join(' • '),
     organizationId: currentProfile?.organization_id || null,
+    isReadOnly,
     needsOnboarding,
     setNeedsOnboarding,
     isCheckingSession,

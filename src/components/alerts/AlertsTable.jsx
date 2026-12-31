@@ -11,6 +11,7 @@ export default function AlertsTable({
   hasTelemetry,
   errorMessage,
   hasRooms,
+  isReadOnly = false,
   handleSimulateReadings,
   isSimulating,
   filteredAlerts,
@@ -90,17 +91,19 @@ export default function AlertsTable({
                   <div className="space-y-3">
                     <p>
                       No telemetry readings yet for this organization.
-                      {!hasRooms && ' Add rooms before simulating readings.'}
+                      {!hasRooms && !isReadOnly && ' Add rooms before simulating readings.'}
                     </p>
-                    <button
-                      type="button"
-                      onClick={handleSimulateReadings}
-                      disabled={isSimulating || !hasRooms}
-                      className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      {isSimulating ? 'Simulating…' : 'Simulate Live Readings'}
-                    </button>
+                    {!isReadOnly && (
+                      <button
+                        type="button"
+                        onClick={handleSimulateReadings}
+                        disabled={isSimulating || !hasRooms}
+                        className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                      >
+                        <Sparkles className="h-4 w-4" />
+                        {isSimulating ? 'Simulating…' : 'Simulate Live Readings'}
+                      </button>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -192,7 +195,11 @@ export default function AlertsTable({
                     })}
                   </td>
                   <td className="py-4 px-4 text-right whitespace-nowrap">
-                    {alert.status === 'active' && (
+                    {isReadOnly ? (
+                      <span className="text-slate-400 text-xs">
+                        Read-only · {alert.statusLabel}
+                      </span>
+                    ) : alert.status === 'active' ? (
                       <div className="inline-flex items-center gap-2">
                         <button
                           onClick={() => handleUpdateAlertStatus(alert.id, 'acknowledged')}
@@ -209,8 +216,7 @@ export default function AlertsTable({
                           {updatingId === alert.id ? '...' : 'Resolve'}
                         </button>
                       </div>
-                    )}
-                    {alert.status === 'acknowledged' && (
+                    ) : alert.status === 'acknowledged' ? (
                       <button
                         onClick={() => handleUpdateAlertStatus(alert.id, 'resolved')}
                         disabled={updatingId === alert.id}
@@ -218,10 +224,9 @@ export default function AlertsTable({
                       >
                         {updatingId === alert.id ? 'Updating...' : 'Resolve'}
                       </button>
-                    )}
-                    {alert.status === 'resolved' && (
+                    ) : alert.status === 'resolved' ? (
                       <span className="text-slate-400 text-xs">Resolved</span>
-                    )}
+                    ) : null}
                   </td>
                 </tr>
               ))

@@ -52,6 +52,7 @@ export default function RecommendationCard({
   actionLoadingId,
   handleViewInTwin,
   handleStatusChange,
+  isReadOnly = false,
 }) {
   return (
     <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 transition hover:border-slate-300">
@@ -117,7 +118,7 @@ export default function RecommendationCard({
           <Box className="h-3.5 w-3.5" />
           View in 3D Twin
         </button>
-        {item.status === 'pending' && (
+        {!isReadOnly && item.status === 'pending' && (
           <>
             <button
               disabled={actionLoadingId === item.id}
@@ -138,7 +139,7 @@ export default function RecommendationCard({
           </>
         )}
 
-        {item.status === 'accepted' && (
+        {!isReadOnly && item.status === 'accepted' && (
           <button
             disabled={actionLoadingId === item.id}
             onClick={() => handleStatusChange(item.id, 'completed')}
@@ -149,9 +150,9 @@ export default function RecommendationCard({
           </button>
         )}
 
-        {(item.status === 'completed' || item.status === 'dismissed') && (
+        {(isReadOnly || item.status === 'completed' || item.status === 'dismissed') && (
           <span className="text-xs font-bold text-slate-400 capitalize bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
-            {item.status}
+            {isReadOnly ? `Read-only · ${item.status}` : item.status}
           </span>
         )}
       </div>

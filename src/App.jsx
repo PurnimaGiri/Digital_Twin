@@ -14,6 +14,7 @@ function AppRouter() {
     currentUser,
     currentProfile,
     organizationId,
+    isReadOnly,
     needsOnboarding,
     setNeedsOnboarding,
     isCheckingSession,
@@ -61,11 +62,12 @@ function AppRouter() {
     return <AuthPage />;
   }
 
-  if (needsOnboarding) {
+  if (needsOnboarding && !isReadOnly) {
     return (
       <CampusWizard
         organizationId={organizationId}
         userName={currentProfile.full_name || currentUser.email || 'Admin'}
+        isReadOnly={isReadOnly}
         onComplete={() => setNeedsOnboarding(false)}
         onSignOut={signOut}
       />

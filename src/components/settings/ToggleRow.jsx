@@ -1,4 +1,10 @@
-export default function ToggleRow({ title, description, checked, onChange }) {
+export default function ToggleRow({
+  title,
+  description,
+  checked,
+  onChange,
+  disabled = false,
+}) {
   return (
     <div className="flex items-center justify-between gap-4 p-3 rounded-xl border border-slate-100 hover:bg-slate-50/70 transition">
       <div>
@@ -8,7 +14,10 @@ export default function ToggleRow({ title, description, checked, onChange }) {
       <button
         type="button"
         onClick={onChange}
-        className={`w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+        disabled={disabled}
+        className={`w-10 h-5 rounded-full transition-colors relative shrink-0 ${
+          disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+        } ${
           checked ? 'bg-blue-600' : 'bg-slate-300'
         }`}
       >

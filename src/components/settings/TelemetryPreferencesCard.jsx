@@ -1,6 +1,11 @@
 import { Sliders } from 'lucide-react';
 
-export default function TelemetryPreferencesCard({ preferences, setPreferences, allowedLandingViews }) {
+export default function TelemetryPreferencesCard({
+  preferences,
+  setPreferences,
+  allowedLandingViews,
+  isReadOnly = false,
+}) {
   return (
     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-5">
       <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
@@ -17,6 +22,7 @@ export default function TelemetryPreferencesCard({ preferences, setPreferences, 
           <label className="block text-xs font-semibold text-slate-700 mb-1.5">Temperature Unit</label>
           <select
             value={preferences.temp_unit}
+            disabled={isReadOnly}
             onChange={(e) => setPreferences((prev) => ({ ...prev, temp_unit: e.target.value }))}
             className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500 cursor-pointer"
           >
@@ -28,6 +34,7 @@ export default function TelemetryPreferencesCard({ preferences, setPreferences, 
           <label className="block text-xs font-semibold text-slate-700 mb-1.5">Sync Cadence</label>
           <select
             value={preferences.refresh_interval}
+            disabled={isReadOnly}
             onChange={(e) => setPreferences((prev) => ({ ...prev, refresh_interval: e.target.value }))}
             className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500 cursor-pointer"
           >
@@ -41,6 +48,7 @@ export default function TelemetryPreferencesCard({ preferences, setPreferences, 
           <label className="block text-xs font-semibold text-slate-700 mb-1.5">Default Landing Page</label>
           <select
             value={preferences.default_view}
+            disabled={isReadOnly}
             onChange={(e) => setPreferences((prev) => ({ ...prev, default_view: e.target.value }))}
             className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-blue-500 cursor-pointer"
           >

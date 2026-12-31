@@ -31,15 +31,18 @@ export default function SettingsView({ userName = 'User', userProfile = null }) 
     organizationId,
     campusRevision,
     refreshCampus,
+    isReadOnly,
   } = useAuth();
   const designation = userProfile?.designation || 'Read-only User';
   const canManageCampus =
-    designation === 'Facility Administrator' ||
-    designation.toLowerCase() === 'admin' ||
-    String(userProfile?.role || '').toLowerCase() === 'admin';
+    !isReadOnly &&
+    (designation === 'Facility Administrator' ||
+      designation.toLowerCase() === 'admin' ||
+      String(userProfile?.role || '').toLowerCase() === 'admin');
   const assignedBuilding = userProfile?.assigned_building || 'All';
   const canEditSystemThresholds =
-    designation === 'Facility Administrator' || designation === 'Energy Manager';
+    !isReadOnly &&
+    (designation === 'Facility Administrator' || designation === 'Energy Manager');
 
   const allowedLandingViews = useMemo(() => {
     const tabs = DESIGNATION_TABS[designation] || DESIGNATION_TABS['Read-only User'];
@@ -153,7 +156,7 @@ export default function SettingsView({ userName = 'User', userProfile = null }) 
 
   const handleSaveUserSettings = async (e) => {
     e.preventDefault();
-    if (!userProfile?.id) return;
+    if (isReadOnly || !userProfile?.id) return;
     setIsSavingProfile(true);
     setErrorMessage('');
     try {
@@ -262,9 +265,9 @@ export default function SettingsView({ userName = 'User', userProfile = null }) 
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form onSubmit={handleSaveUserSettings} className="lg:col-span-7 space-y-6">
-            <AccountIdentityCard fullName={fullName} setFullName={setFullName} userProfile={userProfile} designation={designation} assignedBuilding={assignedBuilding} buildings={buildings} />
-            <TelemetryPreferencesCard preferences={preferences} setPreferences={setPreferences} allowedLandingViews={allowedLandingViews} />
-            <AlertSubscriptionsCard assignedBuilding={assignedBuilding} preferences={preferences} togglePreference={togglePreference} isSavingProfile={isSavingProfile} />
+            <AccountIdentityCard fullName={fullName} setFullName={setFullName} userProfile={userProfile} designation={designation} assignedBuilding={assignedBuilding} buildings={buildings} isReadOnly={isReadOnly} />
+            <TelemetryPreferencesCard preferences={preferences} setPreferences={setPreferences} allowedLandingViews={allowedLandingViews} isReadOnly={isReadOnly} />
+            <AlertSubscriptionsCard assignedBuilding={assignedBuilding} preferences={preferences} togglePreference={togglePreference} isSavingProfile={isSavingProfile} isReadOnly={isReadOnly} />
           </form>
           <form onSubmit={handleSaveThresholds} className="lg:col-span-5 space-y-6">
             <CampusThresholdsCard thresholds={thresholds} setThresholds={setThresholds} canEditSystemThresholds={canEditSystemThresholds} isSavingThresholds={isSavingThresholds} />

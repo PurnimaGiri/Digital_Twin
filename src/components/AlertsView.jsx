@@ -26,6 +26,7 @@ export default function AlertsView({
     organizationLabel,
     organizationId: authOrganizationId,
     campusRevision,
+    isReadOnly,
   } = useAuth();
   const organizationId = providedOrganizationId || authOrganizationId;
   const {
@@ -87,6 +88,7 @@ export default function AlertsView({
   }, []);
 
   const handleRunAiScan = async () => {
+    if (isReadOnly) return;
     try {
       setIsScanning(true);
       setErrorMessage('');
@@ -105,6 +107,7 @@ export default function AlertsView({
   };
 
   const handleSimulateReadings = async () => {
+    if (isReadOnly) return;
     try {
       setIsSimulating(true);
       setErrorMessage('');
@@ -130,6 +133,7 @@ export default function AlertsView({
   };
 
   const handleUpdateAlertStatus = async (alertId, newStatus) => {
+    if (isReadOnly) return;
     try {
       if (!alerts.some((alert) => alert.id === alertId && organizationRoomIds.includes(alert.room_id))) {
         throw new Error('This alert is not part of the current organization.');
@@ -249,15 +253,17 @@ export default function AlertsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={handleRunAiScan}
-            disabled={isScanning || !organizationId}
-            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition cursor-pointer shadow-sm disabled:opacity-60"
-          >
-            <Sparkles className={`w-4 h-4 ${isScanning ? 'animate-pulse' : ''}`} />
-            {isScanning ? 'Scanning…' : 'Run AI Scan'}
-          </button>
+          {!isReadOnly && (
+            <button
+              type="button"
+              onClick={handleRunAiScan}
+              disabled={isScanning || !organizationId}
+              className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition cursor-pointer shadow-sm disabled:opacity-60"
+            >
+              <Sparkles className={`w-4 h-4 ${isScanning ? 'animate-pulse' : ''}`} />
+              {isScanning ? 'Scanning…' : 'Run AI Scan'}
+            </button>
+          )}
           <button
             type="button"
             onClick={loadAlertsData}
@@ -305,6 +311,7 @@ export default function AlertsView({
         hasTelemetry={hasTelemetry}
         errorMessage={errorMessage}
         hasRooms={hasRooms}
+        isReadOnly={isReadOnly}
         handleSimulateReadings={handleSimulateReadings}
         isSimulating={isSimulating}
         filteredAlerts={filteredAlerts}

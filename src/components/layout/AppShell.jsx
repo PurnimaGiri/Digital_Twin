@@ -46,7 +46,13 @@ function mergeCampusData(previous, next) {
 }
 
 export default function AppShell() {
-  const { currentUser, currentProfile, organizationId, signOut } = useAuth();
+  const {
+    currentUser,
+    currentProfile,
+    organizationId,
+    isReadOnly,
+    signOut,
+  } = useAuth();
   const activeAlertCount = useAlertCount(currentUser?.id, organizationId);
 
   const [activeNav, setActiveNav] = useState(
@@ -78,7 +84,7 @@ export default function AppShell() {
   }, [activeNav]);
 
   useEffect(() => {
-    if (!organizationId) return undefined;
+    if (!organizationId || isReadOnly) return undefined;
     let debounceTimer = null;
     const scan = () => {
       analyzeOrganizationTelemetry(organizationId).catch((error) => {
@@ -103,13 +109,14 @@ export default function AppShell() {
       if (debounceTimer) clearTimeout(debounceTimer);
       supabase.removeChannel(channel);
     };
-  }, [organizationId]);
+  }, [isReadOnly, organizationId]);
 
   const allowedNavItems = useMemo(() => {
-    const allowedIds =
-      DESIGNATION_TABS[userDesignation] || DESIGNATION_TABS['Read-only User'];
+    const allowedIds = isReadOnly
+      ? ['Dashboard', 'Building', 'Alerts', 'Recommendations', 'Analytics', 'Reports', 'Settings']
+      : DESIGNATION_TABS[userDesignation] || DESIGNATION_TABS['Read-only User'];
     return NAV_ITEMS.filter((item) => allowedIds.includes(item.id));
-  }, [userDesignation]);
+  }, [isReadOnly, userDesignation]);
 
   useEffect(() => {
     if (
@@ -170,6 +177,7 @@ export default function AppShell() {
         setActiveNav={setActiveNav}
         setIsMobileMenuOpen={setIsMobileMenuOpen}
         signOut={signOut}
+        isReadOnly={isReadOnly}
         userDesignation={userDesignation}
         userName={userName}
         userPost={userPost}
@@ -241,7 +249,6 @@ export default function AppShell() {
         {activeNav === 'Users' && (
           <UsersView
             userName={userName}
-            userEmail={currentUser?.email || ''}
             currentUserDesignation={userDesignation}
             organizationId={organizationId}
             setActiveNav={setActiveNav}

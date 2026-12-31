@@ -15,6 +15,7 @@ export default function Sidebar({
   setActiveNav,
   setIsMobileMenuOpen,
   signOut,
+  isReadOnly = false,
   userDesignation,
   userName,
   userPost,
@@ -31,6 +32,11 @@ export default function Sidebar({
             <div>
               <h1 className="text-white font-bold text-lg leading-tight">CampusTwin</h1>
               <p className="text-blue-400 font-semibold text-sm">EnergyMind</p>
+              {isReadOnly && (
+                <span className="mt-1 inline-flex rounded-full border border-amber-400/20 bg-amber-400/10 px-2 py-0.5 text-[9px] font-semibold tracking-wide text-amber-200">
+                  Read-only Demo
+                </span>
+              )}
             </div>
             <button
               onClick={() => setIsMobileMenuOpen(false)}
